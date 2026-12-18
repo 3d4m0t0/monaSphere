@@ -2,6 +2,7 @@
 
 #include "options.hpp"
 #include "video/video_decoder.hpp"
+#include "xr/controller_aim.hpp"
 #include "xr/xr_vulkan_app.hpp"
 
 #include <vulkan/vulkan.h>
@@ -27,6 +28,11 @@ class SceneRenderer {
   void set_hud_texture(VkImageView view, VkSampler sampler, bool visible);
   /** World size of the HUD quad (half-width meters, distance meters, height/width aspect). */
   void set_hud_layout(float half_width_m, float distance_m, float aspect_h_over_w = 0.f);
+  HudPlaneLayout hud_layout() const {
+    return {hud_half_w_, hud_distance_, hud_aspect_};
+  }
+  /** Controller laser + HUD cursor for the next render_frame (cleared each frame if not set). */
+  void set_controller_aim(const ControllerAimState& aim);
   /** Wait for previous eye submit. Returns false on timeout (do not rewrite descriptors). */
   bool wait_previous_submit(uint64_t timeout_ns = 8'000'000ull);
 
@@ -70,11 +76,19 @@ class SceneRenderer {
 
   VkBuffer vbo_quad_ = VK_NULL_HANDLE;
   VkDeviceMemory vbo_quad_mem_ = VK_NULL_HANDLE;
+  VkBuffer vbo_beam_ = VK_NULL_HANDLE;
+  VkDeviceMemory vbo_beam_mem_ = VK_NULL_HANDLE;
   VkBuffer vbo_sphere_ = VK_NULL_HANDLE;
   VkDeviceMemory vbo_sphere_mem_ = VK_NULL_HANDLE;
   VkBuffer ibo_sphere_ = VK_NULL_HANDLE;
   VkDeviceMemory ibo_sphere_mem_ = VK_NULL_HANDLE;
   uint32_t sphere_index_count_ = 0;
+
+  VkImage solid_image_ = VK_NULL_HANDLE;
+  VkDeviceMemory solid_mem_ = VK_NULL_HANDLE;
+  VkImageView solid_view_ = VK_NULL_HANDLE;
+  VkSampler solid_sampler_ = VK_NULL_HANDLE;
+  VkDescriptorSet solid_dset_ = VK_NULL_HANDLE;
 
   std::vector<VkCommandBuffer> cmds_;
   std::string shader_dir_;
@@ -85,6 +99,7 @@ class SceneRenderer {
   float hud_distance_ = 1.5f;
   float hud_half_w_ = 0.55f;
   float hud_aspect_ = 720.f / 1280.f;
+  ControllerAimState aim_{};
   VkFence submit_fence_ = VK_NULL_HANDLE;
 };
 

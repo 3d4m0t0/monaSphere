@@ -150,28 +150,33 @@ GamepadInput::State GamepadInput::poll() {
     return false;
   };
 
-  const bool a = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_A) != 0;
-  const bool b = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_B) != 0;
-  const bool start = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START) != 0 ||
-                     SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_GUIDE) != 0;
+  const bool a = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_A) != 0;  // ✕
+  const bool b = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_B) != 0;  // ○
+  const bool start = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START) != 0;
+  const bool guide = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_GUIDE) != 0;  // PS
   const bool lb = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) != 0;
   const bool rb = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) != 0;
+  const float r2 = axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
 
-  st.confirm = edge(a, prev_a_);
-  st.confirm_held = a;
+  // R2 trigger or ✕ = execute; ○ = playback dialog; PS/Start short = menu
+  const bool trigger = r2 > 0.55f;
+  st.confirm = edge(a || trigger, prev_a_);
+  st.confirm_held = a || trigger;
   st.back = edge(b, prev_b_);
   st.back_held = b;
+  st.grip_held = false;  // laser is XR-only; LB/RB stay seek on gamepad
   const auto now = std::chrono::steady_clock::now();
   st.seek_back = key_repeat(lb, lb_held_, lb_repeating_, lb_next_, now);
   st.seek_forward = key_repeat(rb, rb_held_, rb_repeating_, rb_next_, now);
   st.seek_scrubbing = lb_repeating_ || rb_repeating_;
 
-  if (start) {
+  const bool menu_btn = start || guide;
+  if (menu_btn) {
     if (!start_down_) {
       start_down_ = true;
       start_long_fired_ = false;
       start_down_at_ = now;
-    } else if (!start_long_fired_ && now - start_down_at_ >= kStartLongPress) {
+    } else if (!start_long_fired_ && start && now - start_down_at_ >= kStartLongPress) {
       st.recenter = true;
       start_long_fired_ = true;
     }

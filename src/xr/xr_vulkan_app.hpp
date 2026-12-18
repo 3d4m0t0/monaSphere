@@ -6,6 +6,7 @@
 
 #include "common.hpp"
 #include "options.hpp"
+#include "xr/controller_aim.hpp"
 
 #include <vulkan/vulkan.h>
 #include <openxr/openxr.h>
@@ -142,13 +143,23 @@ class XrVulkanApp {
     // HMD UI / pad
     float stick_x = 0.f;
     float stick_y = 0.f;
-    bool confirm = false;
-    bool confirm_held = false;  // A / confirm level
-    bool back = false;
-    bool back_held = false;  // B / back button level
-    bool menu_toggle = false;
+    bool confirm = false;       // trigger edge — execute / activate
+    bool confirm_held = false;  // trigger level
+    bool back = false;          // ○ / Circle edge — playback dialog
+    bool back_held = false;     // ○ level
+    bool menu_toggle = false;   // PS / menu — file browser
+    /** Grip / R1 held: laser cursor + aim-to-select are armed only while true. */
+    bool grip_held = false;
   };
   InputState poll_actions();
+
+  /**
+   * Locate the primary-hand aim pose for the given display time.
+   * When the runtime only tracks orientation (3DoF), synthesizes a head-relative
+   * position with a vkQuakeVR-style gunangle offset, then optionally raycasts the HUD.
+   */
+  ControllerAimState locate_controller_aim(XrTime display_time, const XrSpaceLocation& head,
+                                           const HudPlaneLayout* hud = nullptr);
 
  private:
   void create_instance();
@@ -209,9 +220,14 @@ class XrVulkanApp {
   XrAction seek_fwd_action_ = XR_NULL_HANDLE;
   XrAction recenter_action_ = XR_NULL_HANDLE;
   XrAction navigate_action_ = XR_NULL_HANDLE;  // VECTOR2
-  XrAction confirm_action_ = XR_NULL_HANDLE;
-  XrAction back_action_ = XR_NULL_HANDLE;
-  XrAction menu_toggle_action_ = XR_NULL_HANDLE;
+  XrAction confirm_action_ = XR_NULL_HANDLE;   // trigger/click execute
+  XrAction trigger_float_action_ = XR_NULL_HANDLE;  // trigger/value (edge via threshold)
+  XrAction back_action_ = XR_NULL_HANDLE;      // ○ playback dialog
+  XrAction menu_toggle_action_ = XR_NULL_HANDLE;  // PS / menu
+  XrAction grip_bool_action_ = XR_NULL_HANDLE;    // squeeze/click or touch
+  XrAction grip_float_action_ = XR_NULL_HANDLE;   // squeeze/value
+  XrAction aim_pose_action_ = XR_NULL_HANDLE;  // POSE (aim)
+  XrSpace aim_space_ = XR_NULL_HANDLE;
   bool actions_ready_ = false;
   ControllerProfile controller_profile_ = ControllerProfile::Gamepad;
   ControllerHand controller_hand_ = ControllerHand::Right;
@@ -223,6 +239,7 @@ class XrVulkanApp {
   bool seek_fwd_repeating_ = false;
   std::chrono::steady_clock::time_point seek_back_next_{};
   std::chrono::steady_clock::time_point seek_fwd_next_{};
+  bool trigger_float_was_down_ = false;
 };
 
 }  // namespace vrp

@@ -634,9 +634,132 @@ void VrMenu::go_back() {
 
 void VrMenu::bump() { ++gen_; }
 
+void VrMenu::apply_pointer(float u, float v, int tex_w, int tex_h) {
+  if (tex_w <= 0 || tex_h <= 0) return;
+  const int px = static_cast<int>(std::clamp(u, 0.f, 1.f) * static_cast<float>(tex_w));
+  const int py = static_cast<int>(std::clamp(v, 0.f, 1.f) * static_cast<float>(tex_h));
+
+  if (controls_visible_) {
+    // Match paint_playback_controls geometry.
+    const bool has_info = !info_video_codec_.empty() || !info_res_.empty() || !info_audio_codec_.empty();
+    const int info_h = has_info ? 72 : 0;
+    const int panel_h = 156 + info_h;
+    const int top = tex_h - panel_h;
+    const int btn = 48;
+    const int gap = 4;
+    constexpr int kBtns = 6;
+    const int vol_w = 100;
+    const int fmt_w = 112;
+    const int fsr_w = 88;
+    const int hz_w = 80;
+    const int group_gap = 6;
+    const int row_w = btn * kBtns + gap * (kBtns - 1) + group_gap + vol_w + gap + fmt_w + gap + hz_w;
+    const int pad = 12;
+    const int panel_w = row_w + pad * 2;
+    const int panel_x = std::max(0, (tex_w - panel_w) / 2);
+    const int y = top + 32;
+
+    // Chip rects (same order as paint).
+    int chip_x[10]{};
+    int chip_w[10]{};
+    {
+      int x = panel_x + pad;
+      for (int i = 0; i < kBtns; ++i) {
+        chip_x[i] = x;
+        chip_w[i] = btn;
+        x += btn + gap;
+      }
+      x += group_gap - gap;
+      chip_x[6] = x;
+      chip_w[6] = vol_w;
+      x += vol_w + gap;
+      chip_x[7] = x;
+      chip_w[7] = fmt_w;
+      x += fmt_w + gap;
+      chip_x[8] = x;
+      chip_w[8] = fsr_w;
+      x += fsr_w + gap;
+      chip_x[9] = x;
+      chip_w[9] = hz_w;
+    }
+
+    if (controls_edit_ == ControlsEdit::FsrPick || controls_edit_ == ControlsEdit::FormatPick ||
+        controls_edit_ == ControlsEdit::HzPick) {
+      const bool fsr = controls_edit_ == ControlsEdit::FsrPick;
+      const bool hz = controls_edit_ == ControlsEdit::HzPick;
+      const int n = fsr ? 4 : (hz ? kHzOptionCount : 6);
+      const int row_h = 34;
+      const int box_w = fsr ? 140 : (hz ? 120 : 168);
+      const int box_h = 12 + n * row_h;
+      const int anchor_i = fsr ? 8 : (hz ? 9 : 7);
+      const int anchor_cx = chip_x[anchor_i] + chip_w[anchor_i] / 2;
+      int box_x = anchor_cx - box_w / 2;
+      box_x = std::clamp(box_x, panel_x + 4, panel_x + panel_w - box_w - 4);
+      const int box_y = std::max(4, y - box_h - 6);
+      if (px >= box_x && px < box_x + box_w && py >= box_y && py < box_y + box_h) {
+        const int idx = (py - box_y - 6) / row_h;
+        if (idx >= 0 && idx < n && picker_cursor_ != idx) {
+          picker_cursor_ = idx;
+          bump();
+        }
+        return;
+      }
+    }
+
+    if (py < y || py >= y + btn) return;
+    for (int i = 0; i < 10; ++i) {
+      if (px >= chip_x[i] && px < chip_x[i] + chip_w[i]) {
+        if (transport_cursor_ != i) {
+          transport_cursor_ = i;
+          bump();
+        }
+        return;
+      }
+    }
+    return;
+  }
+
+  if (!visible_) return;
+
+  const int side = tex_w / 7;
+  const int content_w = tex_w - side * 2;
+  if (px < side || px >= side + content_w) return;
+
+  if (screen_ == Screen::Format) {
+    for (int i = 0; i < 6; ++i) {
+      const int y0 = 80 + i * 48;
+      if (py >= y0 && py < y0 + 44) {
+        if (format_cursor_ != i) {
+          format_cursor_ = i;
+          bump();
+        }
+        return;
+      }
+    }
+    return;
+  }
+
+  // Browser file list
+  const int list_top = 64;
+  const int row_h = 34;
+  const int max_rows = std::max(8, (tex_h - list_top - 44) / row_h);
+  if (py < list_top) return;
+  const int row = (py - list_top) / row_h;
+  if (row < 0 || row >= max_rows) return;
+  const int index = scroll_ + row;
+  if (index >= 0 && index < static_cast<int>(entries_.size()) && cursor_ != index) {
+    cursor_ = index;
+    bump();
+  }
+}
+
 VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
   Output out;
   nav_cooldown_ = std::max(0.f, nav_cooldown_ - dt);
+
+  if (in.pointer_hit && (visible_ || controls_visible_)) {
+    apply_pointer(in.pointer_u, in.pointer_v, in.pointer_tex_w, in.pointer_tex_h);
+  }
 
   const bool confirm = in.confirm && !prev_confirm_;
   const bool menu_toggle = in.menu_toggle && !prev_menu_toggle_;
@@ -675,6 +798,7 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
     return out;
   }
 
+  // PS button: file menu (works without R1 / grip)
   if (menu_toggle) {
     if (visible_) {
       visible_ = false;
@@ -688,18 +812,16 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
     return out;
   }
 
-  // B short: back in menus / close edit / toggle playback controls
+  // ○ button: playback dialog (works without R1 / grip). Nested edits still use ○ as back.
   if (back_short) {
     if (controls_visible_ && controls_edit_ != ControlsEdit::None) {
       if (controls_edit_ == ControlsEdit::HzConfirm) {
-        // Back to Hz list (keep pending pick).
         controls_edit_ = ControlsEdit::HzPick;
         picker_cursor_ = hz_option_index(pick_hz_);
         bump();
         return out;
       }
       if (controls_edit_ == ControlsEdit::FsrPick && fsr_ != pick_fsr_) {
-        // Restore mode from when the picker opened.
         fsr_ = pick_fsr_;
         out.fsr_changed = true;
         out.fsr = fsr_;
@@ -708,24 +830,18 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
       bump();
       return out;
     }
-    if (visible_) {
-      if (screen_ == Screen::Format) {
-        screen_ = Screen::Browser;
-        bump();
-      } else {
-        go_back();
-      }
+    // Show / hide playback controls; close file menu when opening.
+    if (controls_visible_) {
+      controls_visible_ = false;
+      close_controls_edit();
     } else {
-      controls_visible_ = !controls_visible_;
-      if (controls_visible_) {
-        screen_ = Screen::Player;
-        transport_cursor_ = kPlayPause;
-        close_controls_edit();
-      } else {
-        close_controls_edit();
-      }
-      bump();
+      visible_ = false;
+      controls_visible_ = true;
+      screen_ = Screen::Player;
+      transport_cursor_ = kPlayPause;
+      close_controls_edit();
     }
+    bump();
     return out;
   }
 
@@ -990,36 +1106,36 @@ VrMenu::Snapshot VrMenu::snapshot() const {
     s.title = media_name_.empty() ? "Playback" : media_name_;
     switch (controls_edit_) {
       case ControlsEdit::Volume:
-        s.hint = "Up/Down: vol  A/B: OK";
+        s.hint = "Up/Down: vol  Trigger: OK";
         break;
       case ControlsEdit::FsrPick:
-        s.hint = "Up/Down: pick  A: close  B: undo";
+        s.hint = "Up/Down: pick  Trigger: close  ○: undo";
         break;
       case ControlsEdit::FormatPick:
-        s.hint = "Up/Down: pick  A: OK  B: cancel";
+        s.hint = "Up/Down: pick  Trigger: OK  ○: cancel";
         break;
       case ControlsEdit::HzPick:
-        s.hint = "Up/Down: Hz  A: OK  B: cancel";
+        s.hint = "Up/Down: Hz  Trigger: OK  ○: cancel";
         break;
       case ControlsEdit::HzConfirm:
-        s.hint = "A: restart  B: back";
+        s.hint = "Trigger: restart  ○: back";
         break;
       default:
-        s.hint = "L/R: move  Up+A: faster  Down+A: slower  A: OK  B: close";
+        s.hint = "R1+aim: select  Trigger: OK  ○: close  PS: menu";
         break;
     }
   } else if (place_ == Place::Roots) {
     s.title = "Files";
-    s.hint = "A: open  B: back";
+    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
   } else if (place_ == Place::RemovableList) {
     s.title = "USB";
-    s.hint = "A: open  B: back";
+    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
   } else if (place_ == Place::RemovableTree) {
     s.title = cwd_.filename().empty() ? cwd_.string() : cwd_.filename().string();
-    s.hint = "A: open  B: back";
+    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
   } else {
     s.title = (cwd_ == home_) ? "Home" : cwd_.filename().string();
-    s.hint = "A: open  B: back";
+    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
   }
   s.entries = entries_;
   s.cursor = cursor_;

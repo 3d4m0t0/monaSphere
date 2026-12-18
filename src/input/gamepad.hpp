@@ -25,6 +25,8 @@ class GamepadInput {
     bool seek_forward = false; // RB
     /** True while LB/RB key-repeat is active (after initial delay, until release). */
     bool seek_scrubbing = false;
+    /** R1 held — mirrors XR grip (laser N/A on gamepad). */
+    bool grip_held = false;
   };
 
   GamepadInput();
