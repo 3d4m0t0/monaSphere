@@ -798,6 +798,7 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
     return out;
   }
 
+  // PS button: file menu (works without R1 / grip)
   if (menu_toggle) {
     if (visible_) {
       visible_ = false;
@@ -811,18 +812,16 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
     return out;
   }
 
-  // B short: back in menus / close edit / toggle playback controls
+  // ○ button: playback dialog (works without R1 / grip). Nested edits still use ○ as back.
   if (back_short) {
     if (controls_visible_ && controls_edit_ != ControlsEdit::None) {
       if (controls_edit_ == ControlsEdit::HzConfirm) {
-        // Back to Hz list (keep pending pick).
         controls_edit_ = ControlsEdit::HzPick;
         picker_cursor_ = hz_option_index(pick_hz_);
         bump();
         return out;
       }
       if (controls_edit_ == ControlsEdit::FsrPick && fsr_ != pick_fsr_) {
-        // Restore mode from when the picker opened.
         fsr_ = pick_fsr_;
         out.fsr_changed = true;
         out.fsr = fsr_;
@@ -831,24 +830,18 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
       bump();
       return out;
     }
-    if (visible_) {
-      if (screen_ == Screen::Format) {
-        screen_ = Screen::Browser;
-        bump();
-      } else {
-        go_back();
-      }
+    // Show / hide playback controls; close file menu when opening.
+    if (controls_visible_) {
+      controls_visible_ = false;
+      close_controls_edit();
     } else {
-      controls_visible_ = !controls_visible_;
-      if (controls_visible_) {
-        screen_ = Screen::Player;
-        transport_cursor_ = kPlayPause;
-        close_controls_edit();
-      } else {
-        close_controls_edit();
-      }
-      bump();
+      visible_ = false;
+      controls_visible_ = true;
+      screen_ = Screen::Player;
+      transport_cursor_ = kPlayPause;
+      close_controls_edit();
     }
+    bump();
     return out;
   }
 
@@ -1113,36 +1106,36 @@ VrMenu::Snapshot VrMenu::snapshot() const {
     s.title = media_name_.empty() ? "Playback" : media_name_;
     switch (controls_edit_) {
       case ControlsEdit::Volume:
-        s.hint = "Up/Down: vol  A/B: OK";
+        s.hint = "Up/Down: vol  Trigger: OK";
         break;
       case ControlsEdit::FsrPick:
-        s.hint = "Up/Down: pick  A: close  B: undo";
+        s.hint = "Up/Down: pick  Trigger: close  ○: undo";
         break;
       case ControlsEdit::FormatPick:
-        s.hint = "Up/Down: pick  A: OK  B: cancel";
+        s.hint = "Up/Down: pick  Trigger: OK  ○: cancel";
         break;
       case ControlsEdit::HzPick:
-        s.hint = "Up/Down: Hz  A: OK  B: cancel";
+        s.hint = "Up/Down: Hz  Trigger: OK  ○: cancel";
         break;
       case ControlsEdit::HzConfirm:
-        s.hint = "A: restart  B: back";
+        s.hint = "Trigger: restart  ○: back";
         break;
       default:
-        s.hint = "L/R: move  Up+A: faster  Down+A: slower  A: OK  B: close";
+        s.hint = "R1+aim: select  Trigger: OK  ○: close  PS: menu";
         break;
     }
   } else if (place_ == Place::Roots) {
     s.title = "Files";
-    s.hint = "A: open  B: back";
+    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
   } else if (place_ == Place::RemovableList) {
     s.title = "USB";
-    s.hint = "A: open  B: back";
+    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
   } else if (place_ == Place::RemovableTree) {
     s.title = cwd_.filename().empty() ? cwd_.string() : cwd_.filename().string();
-    s.hint = "A: open  B: back";
+    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
   } else {
     s.title = (cwd_ == home_) ? "Home" : cwd_.filename().string();
-    s.hint = "A: open  B: back";
+    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
   }
   s.entries = entries_;
   s.cursor = cursor_;

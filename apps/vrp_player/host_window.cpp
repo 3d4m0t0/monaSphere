@@ -1994,7 +1994,7 @@ void HostWindow::xrThreadMain() {
     if (use_gamepad) {
       if (gamepad.ensure_open()) {
         QMetaObject::invokeMethod(
-            this, [this] { appendLog(tr("Input: gamepad (A OK, B back, Start menu)")); },
+            this, [this] { appendLog(tr("Input: gamepad (R2/✕ OK, ○ playback, PS menu)")); },
             Qt::QueuedConnection);
       } else {
         QMetaObject::invokeMethod(
@@ -2262,6 +2262,7 @@ void HostWindow::xrThreadMain() {
           input.seek_forward = input.seek_forward || gp.seek_forward;
           input.seek_scrubbing = input.seek_scrubbing || gp.seek_scrubbing;
           input.recenter = input.recenter || gp.recenter;
+          input.grip_held = input.grip_held || gp.grip_held;
         } else {
           last_gamepad_name.clear();
         }
@@ -2512,8 +2513,8 @@ void HostWindow::xrThreadMain() {
       }
       xr.maybe_init_tracking_origin();
 
-      // Controller aim laser / 3DoF HUD pointing (needs this frame's head + display time).
-      if (!use_gamepad) {
+      // Laser + aim-select only while Grip/R1 is held (○ / PS work without it).
+      if (!use_gamepad && input.grip_held) {
         const bool hud_on = menu.visible() || menu.controls_visible();
         vrp::HudPlaneLayout hud_plane{};
         hud_plane.distance = 1.5f;
