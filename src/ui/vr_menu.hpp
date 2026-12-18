@@ -115,6 +115,12 @@ class VrMenu {
     bool nav_down = false;
     bool nav_left = false;
     bool nav_right = false;
+    /** Controller aim hit on the HUD (0..1 UV). When set, moves the menu cursor. */
+    bool pointer_hit = false;
+    float pointer_u = 0.f;
+    float pointer_v = 0.f;
+    int pointer_tex_w = 1280;
+    int pointer_tex_h = 720;
   };
 
   void init(const std::filesystem::path& start_dir);
@@ -145,6 +151,10 @@ class VrMenu {
   void notify_changed() { bump(); }
 
   Output update(const PadInput& in, float dt);
+  /** Hover / select from controller aim UV (call after update or before confirm). */
+  void hover_pointer(float u, float v, int tex_w = 1280, int tex_h = 720) {
+    apply_pointer(u, v, tex_w, tex_h);
+  }
 
   bool visible() const { return visible_; }
   bool controls_visible() const { return controls_visible_; }
@@ -189,6 +199,8 @@ class VrMenu {
   void load_dir_volume();
   void save_dir_volume() const;
   void close_controls_edit();
+  /** Move cursor / transport focus from HUD UV (matches hud_paint layout). */
+  void apply_pointer(float u, float v, int tex_w, int tex_h);
   static bool is_video_ext(const std::filesystem::path& p);
 
   bool visible_ = true;

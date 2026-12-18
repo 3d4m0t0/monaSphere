@@ -6,6 +6,7 @@
 
 #include "common.hpp"
 #include "options.hpp"
+#include "xr/controller_aim.hpp"
 
 #include <vulkan/vulkan.h>
 #include <openxr/openxr.h>
@@ -150,6 +151,14 @@ class XrVulkanApp {
   };
   InputState poll_actions();
 
+  /**
+   * Locate the primary-hand aim pose for the given display time.
+   * When the runtime only tracks orientation (3DoF), synthesizes a head-relative
+   * position with a vkQuakeVR-style gunangle offset, then optionally raycasts the HUD.
+   */
+  ControllerAimState locate_controller_aim(XrTime display_time, const XrSpaceLocation& head,
+                                           const HudPlaneLayout* hud = nullptr);
+
  private:
   void create_instance();
   void create_instance(std::atomic<bool>* cancel, const std::function<void(const std::string&)>& progress);
@@ -212,6 +221,8 @@ class XrVulkanApp {
   XrAction confirm_action_ = XR_NULL_HANDLE;
   XrAction back_action_ = XR_NULL_HANDLE;
   XrAction menu_toggle_action_ = XR_NULL_HANDLE;
+  XrAction aim_pose_action_ = XR_NULL_HANDLE;  // POSE (aim)
+  XrSpace aim_space_ = XR_NULL_HANDLE;
   bool actions_ready_ = false;
   ControllerProfile controller_profile_ = ControllerProfile::Gamepad;
   ControllerHand controller_hand_ = ControllerHand::Right;

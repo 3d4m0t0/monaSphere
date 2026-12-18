@@ -11,7 +11,9 @@ layout(push_constant) uniform Push {
   int stereoMode;
   int is180;
   // 0 = RGBA, 1 = NV12 limited (TV) BT.709, 2 = NV12 full (PC) BT.709
+  // 3 = gamma RGBA, 4 = solid tint (controller laser / cursor)
   int nv12;
+  vec4 tint;
 } pc;
 
 vec3 yuv_to_rgb_limited(float y, float u, float v) {
@@ -42,6 +44,11 @@ vec3 srgb_to_linear(vec3 c) {
 }
 
 void main() {
+  if (pc.nv12 == 4) {
+    outColor = pc.tint;
+    return;
+  }
+
   vec2 uv = vUV;
   if (pc.is180 != 0) {
     if (uv.x < 0.25 || uv.x > 0.75) {

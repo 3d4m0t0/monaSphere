@@ -46,6 +46,7 @@ enum class ControllerProfile : uint8_t {
   ViveController = 4,
   ValveIndex = 5,
   Gamepad = 6,         // USB/BT ゲームパッド（SDL2）
+  Daydream = 7,        // Google Daydream 等の 3DoF コントローラ
 };
 
 /** Which hand owns stick + confirm for the HMD menu. */
@@ -90,6 +91,7 @@ inline const char* controller_profile_name(ControllerProfile p) {
     case ControllerProfile::ViveController: return "vive";
     case ControllerProfile::ValveIndex: return "index";
     case ControllerProfile::Gamepad: return "gamepad";
+    case ControllerProfile::Daydream: return "daydream";
   }
   return "?";
 }

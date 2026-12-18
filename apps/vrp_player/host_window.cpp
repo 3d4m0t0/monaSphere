@@ -650,6 +650,7 @@ void HostWindow::buildMenus() {
       {vrp::ControllerProfile::MicrosoftMotion, QT_TR_NOOP("MS Motion")},
       {vrp::ControllerProfile::ViveController, QT_TR_NOOP("Vive")},
       {vrp::ControllerProfile::ValveIndex, QT_TR_NOOP("Index")},
+      {vrp::ControllerProfile::Daydream, QT_TR_NOOP("3DoF / Daydream")},
       {vrp::ControllerProfile::Gamepad, QT_TR_NOOP("Gamepad")},
   };
   for (const auto& p : profiles) {
@@ -2275,6 +2276,7 @@ void HostWindow::xrThreadMain() {
       pad.back = input.back;
       pad.back_held = input.back_held;
       pad.menu_toggle = input.menu_toggle;
+      // Pointer UV is filled after begin_frame (needs predicted time + head pose).
       const bool menu_was = menu.visible();
       const bool controls_was = menu.controls_visible();
       const auto menu_out = menu.update(pad, static_cast<float>(dt));
@@ -2509,6 +2511,28 @@ void HostWindow::xrThreadMain() {
         break;
       }
       xr.maybe_init_tracking_origin();
+
+      // Controller aim laser / 3DoF HUD pointing (needs this frame's head + display time).
+      if (!use_gamepad) {
+        const bool hud_on = menu.visible() || menu.controls_visible();
+        vrp::HudPlaneLayout hud_plane{};
+        hud_plane.distance = 1.5f;
+        if (menu.visible()) {
+          hud_plane.half_w = 0.48f;
+          hud_plane.aspect = 1.05f;
+        } else if (menu.controls_visible()) {
+          hud_plane.half_w = 0.72f;
+          hud_plane.aspect = 720.f / 1280.f;
+        }
+        const auto aim =
+            xr.locate_controller_aim(fi.display_time, fi.head, hud_on ? &hud_plane : nullptr);
+        if (aim.active && aim.hud_hit && hud_on) {
+          const uint64_t gen0 = menu.snapshot().gen;
+          menu.hover_pointer(aim.hud_u, aim.hud_v, hud_w_, hud_h_);
+          if (menu.snapshot().gen != gen0) requestHudPaint();
+        }
+        scene.set_controller_aim(aim);
+      }
 
       // Only wait when rebinding — avoid stalling every XR frame.
       if (!opt_.clear_only && decoder.is_open()) {
