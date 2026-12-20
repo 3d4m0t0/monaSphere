@@ -60,7 +60,7 @@ struct PlayerOptions {
   float screen_distance = 4.f;
   bool mute = false;
   bool clear_only = false;  // debug: skip video, solid color
-  ControllerProfile controller_profile = ControllerProfile::Gamepad;
+  ControllerProfile controller_profile = ControllerProfile::Auto;
   ControllerHand controller_hand = ControllerHand::Right;
 };
 

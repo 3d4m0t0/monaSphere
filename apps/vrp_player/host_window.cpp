@@ -1992,6 +1992,10 @@ void HostWindow::xrThreadMain() {
     vrp::GamepadInput gamepad;
     const bool use_gamepad = opt_.controller_profile == vrp::ControllerProfile::Gamepad;
     std::string last_gamepad_name;
+    if (!use_gamepad) {
+      QMetaObject::invokeMethod(
+          this, [this] { appendLog(tr("Input: VR controller")); }, Qt::QueuedConnection);
+    }
     if (use_gamepad) {
       if (gamepad.ensure_open()) {
         QMetaObject::invokeMethod(
@@ -2180,6 +2184,7 @@ void HostWindow::xrThreadMain() {
     std::vector<XrCompositionLayerProjectionView> proj_views;
     XrCompositionLayerProjection layer{};
     auto last_status = std::chrono::steady_clock::now();
+    std::string last_controller_profile;
     bool force_fsr_refresh = true;
     constexpr float kFlatDist[] = {2.f, 3.f, 4.f, 6.f, 8.f};
     constexpr float kSphereDist[] = {6.f, 8.f, 10.f, 12.f, 14.f};
@@ -2908,6 +2913,13 @@ void HostWindow::xrThreadMain() {
       if (now - last_status > std::chrono::milliseconds(500)) {
         last_status = now;
         auto cur = xr.status();
+        if (!use_gamepad && cur.controller_profile != last_controller_profile) {
+          last_controller_profile = cur.controller_profile;
+          const QString profile = QString::fromStdString(cur.controller_profile);
+          QMetaObject::invokeMethod(
+              this, [this, profile] { appendLog(tr("VR controller: %1").arg(profile)); },
+              Qt::QueuedConnection);
+        }
         if (!logged_session_refresh_hz_ && cur.display_hz > 0.0) {
           logged_session_refresh_hz_ = true;
           const double hz = cur.display_hz;

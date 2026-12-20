@@ -232,8 +232,14 @@ class XrVulkanApp {
   XrAction grip_float_action_ = XR_NULL_HANDLE;   // squeeze/value
   XrAction aim_pose_action_ = XR_NULL_HANDLE;  // POSE (aim)
   XrSpace aim_space_ = XR_NULL_HANDLE;
+  XrSpace aim_space_left_ = XR_NULL_HANDLE;
+  XrSpace aim_space_right_ = XR_NULL_HANDLE;
+  XrPath hand_left_path_ = XR_NULL_PATH;
+  XrPath hand_right_path_ = XR_NULL_PATH;
   bool actions_ready_ = false;
-  ControllerProfile controller_profile_ = ControllerProfile::Gamepad;
+  ControllerProfile controller_profile_ = ControllerProfile::Auto;
+  ControllerHand active_hand() const;
+  bool hand_profile_active(const char* top_level) const;
   ControllerHand controller_hand_ = ControllerHand::Right;
 
   // LB/RB-equivalent seek: keyboard-style hold repeat
