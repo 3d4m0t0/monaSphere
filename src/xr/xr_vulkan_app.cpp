@@ -222,6 +222,12 @@ void XrVulkanApp::create_instance(std::atomic<bool>* cancel,
     enabled.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
     VRP_LOG("OpenXR extension: %s", XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
   }
+  // Native PSVR2 Sense profile (Monado). Touch emulation still works without it.
+  constexpr const char* kPsvr2Interaction = "XR_MNDX_psvr2_interaction";
+  if (has_extension(exts, kPsvr2Interaction)) {
+    enabled.push_back(kPsvr2Interaction);
+    VRP_LOG("OpenXR extension: %s", kPsvr2Interaction);
+  }
 
   XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
   std::strncpy(ci.applicationInfo.applicationName, "VRP", XR_MAX_APPLICATION_NAME_SIZE - 1);
@@ -666,7 +672,17 @@ void XrVulkanApp::create_actions() {
     return controller_profile_ == ControllerProfile::Auto || controller_profile_ == p;
   };
 
-  // Khronos simple — select = trigger/laser; menu = PS
+  // PSVR2 Sense is the control spec. Other profiles map the same roles onto
+  // the buttons they actually have:
+  //   R2 trigger  light = laser, full = confirm
+  //   R1 grip     playback dialog; VR video grab while the laser hits the screen
+  //   ○           cycle distance
+  //   ✕           cycle FSR
+  //   stick       seek (HUD closed) / menu navigate (HUD open)
+  //   R3          recenter
+  //   PS          file menu
+
+  // Khronos simple: select = R2, other hand select = R1, menu = PS, other menu = ○
   if (want(ControllerProfile::Simple)) {
     suggest("/interaction_profiles/khr/simple_controller",
             {{confirm_action_, hand_path(primary, "select/click")},
@@ -676,7 +692,7 @@ void XrVulkanApp::create_actions() {
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
-  // Oculus Touch / PSVR2 Sense: R2 laser, R1 grip, ○ distance, ✕ FSR, stick seek
+  // Touch profile, including Monado's PSVR2 Sense emulation: ○ = B, ✕ = A
   if (want(ControllerProfile::OculusTouch)) {
     suggest("/interaction_profiles/oculus/touch_controller",
             {{navigate_action_, hand_path(primary, "thumbstick")},
@@ -688,9 +704,24 @@ void XrVulkanApp::create_actions() {
                                         : hand_path("right", "system/click")},  // PS
              {recenter_action_, hand_path(primary, "thumbstick/click")},  // R3 / L3
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
+
+    // Native Sense profile. Face buttons exist on one side only.
+    suggest("/interaction_profiles/mndx/pssense_controller_mndx",
+            {{navigate_action_, hand_path(primary, "thumbstick")},
+             {trigger_float_action_, hand_path(primary, "trigger/value")},
+             {grip_bool_action_, hand_path(primary, "squeeze/click")},
+             {back_action_, left ? hand_path("left", "triangle_mndx/click")
+                                 : hand_path("right", "circle_mndx/click")},
+             {cross_action_, left ? hand_path("left", "square_mndx/click")
+                                  : hand_path("right", "cross_mndx/click")},
+             {menu_toggle_action_, hand_path("left", "system/click")},
+             {menu_toggle_action_, hand_path("right", "system/click")},
+             {recenter_action_, hand_path(primary, "thumbstick/click")},
+             {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
-  // Microsoft motion
+  // WMR: trigger = R2, squeeze = R1, trackpad click = ○, other trackpad = ✕,
+  // stick click = R3, menu = PS
   if (want(ControllerProfile::MicrosoftMotion)) {
     suggest("/interaction_profiles/microsoft/motion_controller",
             {{navigate_action_, hand_path(primary, "thumbstick")},
@@ -698,12 +729,14 @@ void XrVulkanApp::create_actions() {
              {grip_bool_action_, hand_path(primary, "squeeze/click")},
              {grip_float_action_, hand_path(primary, "squeeze/value")},
              {back_action_, hand_path(primary, "trackpad/click")},
+             {cross_action_, hand_path(secondary, "trackpad/click")},
              {menu_toggle_action_, hand_path(primary, "menu/click")},
              {recenter_action_, hand_path(primary, "thumbstick/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
-  // Vive controller
+  // Vive wand: trigger = R2, squeeze = R1, trackpad = stick, trackpad click = R3,
+  // menu = ○, other menu = PS, other trackpad click = ✕
   if (want(ControllerProfile::ViveController)) {
     suggest("/interaction_profiles/htc/vive_controller",
             {{navigate_action_, hand_path(primary, "trackpad")},
@@ -711,12 +744,13 @@ void XrVulkanApp::create_actions() {
              {trigger_float_action_, hand_path(primary, "trigger/value")},
              {grip_bool_action_, hand_path(primary, "squeeze/click")},
              {back_action_, hand_path(primary, "menu/click")},
+             {cross_action_, hand_path(secondary, "trackpad/click")},
              {menu_toggle_action_, hand_path(secondary, "menu/click")},
-             {recenter_action_, hand_path(secondary, "trackpad/click")},
+             {recenter_action_, hand_path(primary, "trackpad/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
-  // Valve Index
+  // Index: trigger = R2, squeeze = R1, B = ○, A = ✕, stick click = R3, system = PS
   if (want(ControllerProfile::ValveIndex)) {
     suggest("/interaction_profiles/valve/index_controller",
             {{navigate_action_, hand_path(primary, "thumbstick")},
@@ -726,18 +760,20 @@ void XrVulkanApp::create_actions() {
              {back_action_, hand_path(primary, "b/click")},
              {cross_action_, hand_path(primary, "a/click")},
              {menu_toggle_action_, hand_path(primary, "system/click")},
+             {menu_toggle_action_, hand_path(secondary, "system/click")},
              {recenter_action_, hand_path(primary, "thumbstick/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
-  // Google Daydream (3DoF): select = trigger/laser, trackpad click = ○ distance, touch = grip
+  // Daydream: select = R2, trackpad = stick, trackpad click = ○,
+  // other select = R1, other trackpad click = PS
   if (want(ControllerProfile::Daydream)) {
     suggest("/interaction_profiles/google/daydream_controller",
             {{navigate_action_, hand_path(primary, "trackpad")},
              {confirm_action_, hand_path(primary, "select/click")},
-             {grip_bool_action_, hand_path(primary, "trackpad/touch")},
+             {grip_bool_action_, hand_path(secondary, "select/click")},
              {back_action_, hand_path(primary, "trackpad/click")},
-             {menu_toggle_action_, hand_path(secondary, "select/click")},
+             {menu_toggle_action_, hand_path(secondary, "trackpad/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 

@@ -1995,7 +1995,7 @@ void HostWindow::xrThreadMain() {
     if (use_gamepad) {
       if (gamepad.ensure_open()) {
         QMetaObject::invokeMethod(
-            this, [this] { appendLog(tr("Input: gamepad (○ distance, ✕ FSR, R1 playback, stick seek, PS menu)")); },
+            this, [this] { appendLog(tr("Input: gamepad (○ distance, ✕ FSR, R1 playback, stick seek, R3 recenter, PS menu)")); },
             Qt::QueuedConnection);
       } else {
         QMetaObject::invokeMethod(
