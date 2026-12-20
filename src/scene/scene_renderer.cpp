@@ -128,6 +128,7 @@ struct PushConstants {
   float cursor_u;
   float cursor_v;
   float cursor_aspect;
+  float tint[4];
 };
 
 Mat4 rot_x(float a) {
@@ -587,7 +588,17 @@ void SceneRenderer::shutdown() {
     hud_mapped_ = nullptr;
   }
   destroy_buf(vbo_quad_, vbo_quad_mem_);
+  destroy_buf(vbo_beam_, vbo_beam_mem_);
   destroy_buf(vbo_hud_, vbo_hud_mem_);
+  if (solid_view_) vkDestroyImageView(device_, solid_view_, nullptr);
+  if (solid_image_) vkDestroyImage(device_, solid_image_, nullptr);
+  if (solid_mem_) vkFreeMemory(device_, solid_mem_, nullptr);
+  if (solid_sampler_) vkDestroySampler(device_, solid_sampler_, nullptr);
+  solid_view_ = VK_NULL_HANDLE;
+  solid_image_ = VK_NULL_HANDLE;
+  solid_mem_ = VK_NULL_HANDLE;
+  solid_sampler_ = VK_NULL_HANDLE;
+  solid_dset_ = VK_NULL_HANDLE;
   destroy_buf(vbo_sphere_, vbo_sphere_mem_);
   destroy_buf(ibo_sphere_, ibo_sphere_mem_);
   destroy_buf(vbo_grid_, vbo_grid_mem_);
@@ -1232,6 +1243,12 @@ void SceneRenderer::load_milkyway_sky_texture() {
   VRP_LOG("milkyway: Gaia sky %dx%d (%u mips, seam seal)", w, h, mip_levels);
 }
 
+void SceneRenderer::set_controller_aim(const ControllerAimState& aim) { aim_ = aim; }
+
+void SceneRenderer::set_sphere_radius(float radius_m) {
+  if (radius_m > 1.f && radius_m < 40.f) sphere_radius_ = radius_m;
+}
+
 void SceneRenderer::set_projection(ProjectionMode mode, StereoLayout stereo, float flat_fov_deg,
                                    float distance) {
   mode_ = mode;
@@ -1512,6 +1529,7 @@ void SceneRenderer::create_descriptors() {
   VRP_CHECK(vkAllocateDescriptorSets(device_, &ai, &dset_) == VK_SUCCESS, "dset");
   VRP_CHECK(vkAllocateDescriptorSets(device_, &ai, &hud_dset_) == VK_SUCCESS, "hud dset");
   VRP_CHECK(vkAllocateDescriptorSets(device_, &ai, &thumb_dset_) == VK_SUCCESS, "thumb dset");
+  VRP_CHECK(vkAllocateDescriptorSets(device_, &ai, &solid_dset_) == VK_SUCCESS, "solid dset");
 
   // Milky Way Gaia equirect texture (bound after load_milkyway_sky_texture).
   {
@@ -1578,6 +1596,60 @@ void SceneRenderer::build_meshes() {
   };
 
   upload(quad_tris, sizeof(quad_tris), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vbo_quad_, vbo_quad_mem_);
+
+  // Crossed ribbons along −Z (unit length). Scaled in draw for laser thickness / length.
+  {
+    const float t = 1.f;
+    Vertex beam[12] = {
+        {-t, 0, 0, 0, 0}, {t, 0, 0, 1, 0}, {t, 0, -1, 1, 1},
+        {-t, 0, 0, 0, 0}, {t, 0, -1, 1, 1}, {-t, 0, -1, 0, 1},
+        {0, -t, 0, 0, 0}, {0, t, 0, 1, 0}, {0, t, -1, 1, 1},
+        {0, -t, 0, 0, 0}, {0, t, -1, 1, 1}, {0, -t, -1, 0, 1},
+    };
+    upload(beam, sizeof(beam), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vbo_beam_, vbo_beam_mem_);
+  }
+
+  {
+    VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ici.extent = {1, 1, 1};
+    ici.mipLevels = 1;
+    ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_LINEAR;
+    ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+    ici.initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED;
+    VRP_CHECK(vkCreateImage(device_, &ici, nullptr, &solid_image_) == VK_SUCCESS, "solid image");
+    VkMemoryRequirements req{};
+    vkGetImageMemoryRequirements(device_, solid_image_, &req);
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex =
+        find_memory(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VRP_CHECK(vkAllocateMemory(device_, &mai, nullptr, &solid_mem_) == VK_SUCCESS, "solid mem");
+    vkBindImageMemory(device_, solid_image_, solid_mem_, 0);
+    void* mapped = nullptr;
+    vkMapMemory(device_, solid_mem_, 0, req.size, 0, &mapped);
+    const uint8_t px[4] = {255, 255, 255, 255};
+    std::memcpy(mapped, px, 4);
+    vkUnmapMemory(device_, solid_mem_);
+
+    VkImageViewCreateInfo ivi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    ivi.image = solid_image_;
+    ivi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    ivi.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ivi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    ivi.subresourceRange.levelCount = 1;
+    ivi.subresourceRange.layerCount = 1;
+    VRP_CHECK(vkCreateImageView(device_, &ivi, nullptr, &solid_view_) == VK_SUCCESS, "solid view");
+
+    VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sci.magFilter = VK_FILTER_NEAREST;
+    sci.minFilter = VK_FILTER_NEAREST;
+    sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VRP_CHECK(vkCreateSampler(device_, &sci, nullptr, &solid_sampler_) == VK_SUCCESS, "solid sampler");
+  }
 
   // HUD sprites. Host-visible so a marquee or seek bar can move without a new texture.
   constexpr uint32_t kHudQuads = 2048;
@@ -1678,6 +1750,58 @@ void SceneRenderer::build_meshes() {
   // Unit quad corners for the Moon billboard (−1..1).
   const float moon_quad[] = {-1.f, -1.f, 1.f, -1.f, 1.f, 1.f, -1.f, -1.f, 1.f, 1.f, -1.f, 1.f};
   upload(moon_quad, sizeof(moon_quad), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vbo_moon_, vbo_moon_mem_);
+
+  if (solid_image_ && app_ && app_->command_pool()) {
+    VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cai.commandPool = app_->command_pool();
+    cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cai.commandBufferCount = 1;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    if (vkAllocateCommandBuffers(device_, &cai, &cmd) == VK_SUCCESS) {
+      VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+      bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+      vkBeginCommandBuffer(cmd, &bi);
+      VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+      bar.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+      bar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      bar.oldLayout = VK_IMAGE_LAYOUT_PREINITIALIZED;
+      bar.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+      bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+      bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+      bar.image = solid_image_;
+      bar.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+      bar.subresourceRange.levelCount = 1;
+      bar.subresourceRange.layerCount = 1;
+      vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                           nullptr, 0, nullptr, 1, &bar);
+      vkEndCommandBuffer(cmd);
+      VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+      si.commandBufferCount = 1;
+      si.pCommandBuffers = &cmd;
+      vkQueueSubmit(app_->queue(), 1, &si, VK_NULL_HANDLE);
+      vkQueueWaitIdle(app_->queue());
+      vkFreeCommandBuffers(device_, app_->command_pool(), 1, &cmd);
+    }
+  }
+
+  if (solid_dset_ && solid_view_ && solid_sampler_) {
+    VkDescriptorImageInfo ii[2]{};
+    for (int i = 0; i < 2; ++i) {
+      ii[i].sampler = solid_sampler_;
+      ii[i].imageView = solid_view_;
+      ii[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    }
+    VkWriteDescriptorSet w[2]{};
+    for (int i = 0; i < 2; ++i) {
+      w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      w[i].dstSet = solid_dset_;
+      w[i].dstBinding = static_cast<uint32_t>(i);
+      w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+      w[i].descriptorCount = 1;
+      w[i].pImageInfo = &ii[i];
+    }
+    vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
+  }
 }
 
 void SceneRenderer::create_pipelines(VkFormat format) {
@@ -2549,6 +2673,13 @@ void SceneRenderer::draw_view(uint32_t view_index, const XrView& view, ViewSwapc
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &dset_, 0, nullptr);
 
     Mat4 model = Mat4::identity();
+    if (mode_ != ProjectionMode::Flat) {
+      model = pose_to_matrix(screen_pose_);
+      const float s = sphere_radius_ / 10.f;
+      model.m[0] *= s;
+      model.m[5] *= s;
+      model.m[10] *= s;
+    }
 
     if (mode_ == ProjectionMode::Flat) {
       // FOV defines horizontal half-extent; height follows content aspect.
@@ -2633,6 +2764,53 @@ void SceneRenderer::draw_view(uint32_t view_index, const XrView& view, ViewSwapc
     VkDeviceSize off = 0;
     vkCmdBindVertexBuffers(cmd, 0, 1, &vbo_hud_, &off);
     vkCmdDraw(cmd, hud_vert_count_, 1, 0, 0);
+  }
+
+  if (aim_.active && solid_dset_ && vbo_beam_) {
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &solid_dset_, 0, nullptr);
+    const float beam_len = aim_.hud_hit ? std::max(0.08f, aim_.hit_dist) : 1.2f;
+    const float thickness = 0.004f;
+    Mat4 beam = pose_to_matrix(aim_.pose);
+    for (int r = 0; r < 3; ++r) {
+      beam.m[0 * 4 + r] *= thickness;
+      beam.m[1 * 4 + r] *= thickness;
+      beam.m[2 * 4 + r] *= beam_len;
+    }
+    PushConstants bpc{};
+    bpc.mvp = Mat4::mul(proj, Mat4::mul(view_mat, beam));
+    bpc.nv12 = 4;
+    bpc.tint[0] = 0.35f;
+    bpc.tint[1] = 0.85f;
+    bpc.tint[2] = 1.f;
+    bpc.tint[3] = aim_.hud_hit ? 0.95f : 0.45f;
+    vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(bpc),
+                       &bpc);
+    VkDeviceSize off = 0;
+    vkCmdBindVertexBuffers(cmd, 0, 1, &vbo_beam_, &off);
+    vkCmdDraw(cmd, 12, 1, 0, 0);
+
+    if (aim_.hud_hit && vbo_quad_) {
+      constexpr float kMeshHalfW = 16.f / 9.f;
+      const float cursor_half = 0.012f;
+      Mat4 cursor = Mat4::identity();
+      cursor.m[0] = cursor_half / kMeshHalfW;
+      cursor.m[5] = cursor_half;
+      cursor.m[12] = aim_.hit.x;
+      cursor.m[13] = aim_.hit.y;
+      cursor.m[14] = aim_.hit.z + 0.002f;
+      PushConstants cpc{};
+      cpc.mvp = Mat4::mul(proj, Mat4::mul(view_mat, cursor));
+      cpc.nv12 = 4;
+      cpc.tint[0] = 1.f;
+      cpc.tint[1] = 0.92f;
+      cpc.tint[2] = 0.35f;
+      cpc.tint[3] = 0.95f;
+      vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                         sizeof(cpc), &cpc);
+      vkCmdBindVertexBuffers(cmd, 0, 1, &vbo_quad_, &off);
+      vkCmdDraw(cmd, 6, 1, 0, 0);
+    }
   }
 
   if (thumb_visible_ && thumb_dset_) {

@@ -7110,6 +7110,11 @@ void HostWindow::xrThreadMain() {
     auto last_status = std::chrono::steady_clock::now();
     float look_yaw = 0.f;
     float look_pitch = 0.f;
+    bool grabbing = false;
+    XrPosef grab_ctrl_start{};
+    XrPosef grab_screen_start{{0.f, 0.f, 0.f, 1.f}, {0.f, 0.f, 0.f}};
+    float vr_sphere_radius = 10.f;
+    bool vr_confirm_pending = false;
     int flat_scale_index = vrp::find_flat_scale_preset(opt_.flat_fov_deg, opt_.screen_distance);
     menu.set_flat_seat_index(flat_scale_index);
 
@@ -7583,6 +7588,7 @@ void HostWindow::xrThreadMain() {
       // Walks Off + Preferences-checked scales only (empty mask stays Off).
       // Mic UI: □ is delete (not FSR) — skip while live_voice_ui_ is on.
       const bool voice_hud_on = live_voice_ui_.load(std::memory_order_acquire);
+      if (input.vr_controller && input.cross_pressed) pad_face_x = true;
       const bool can_live_fsr_cycle =
           yt_live && yt_session_ && !yt_session_->desktop_app_mode() && menus_closed &&
           !voice_hud_on;
@@ -8112,9 +8118,29 @@ void HostWindow::xrThreadMain() {
       }
 
       // Controls help (startup only): close with B/× only — no countdown, no other keys.
-      if (controls_help_.load() && !help_shown && (input.back || input.back_held)) {
+      if (controls_help_.load() && !help_shown &&
+          (input.back || input.back_held || (input.vr_controller && input.circle_pressed))) {
         help_swallow_back_ = true;
         hideControlsHelp();
+      }
+      menu.set_vr_hints(input.vr_controller);
+      if (input.vr_controller && input.circle_pressed && !controls_help_.load()) {
+        const bool hud_open = menu.visible() || menu.controls_visible();
+        if (hud_open) {
+          menu.close_button();
+          hud_paint();
+        } else if (opt_.projection == vrp::ProjectionMode::Flat) {
+          if (can_flat_scale) apply_flat_seat(vrp::next_flat_scale_preset(flat_scale_index));
+        } else {
+          constexpr float kRadii[] = {6.f, 8.f, 10.f, 14.f, 20.f};
+          int idx = 0;
+          for (int i = 0; i < 5; ++i) {
+            if (std::fabs(kRadii[i] - vr_sphere_radius) < 0.1f) idx = i;
+          }
+          vr_sphere_radius = kRadii[(idx + 1) % 5];
+          scene.set_sphere_radius(vr_sphere_radius);
+          showHudToast(tr("Screen distance  %1 m").arg(static_cast<double>(vr_sphere_radius), 0, 'f', 0));
+        }
       }
 
       vrp::VrMenu::PadInput pad;
@@ -8136,8 +8162,13 @@ void HostWindow::xrThreadMain() {
           pad.nav_left = pad_nav_left;
           pad.nav_right = pad_nav_right;
           if (!help_swallow_confirm_) {
-            pad.confirm = input.confirm;
-            pad.confirm_held = input.confirm_held;
+            const bool hud_open = menu.visible() || menu.controls_visible();
+            if (input.vr_controller && hud_open) {
+              vr_confirm_pending = input.confirm;
+            } else {
+              pad.confirm = input.confirm;
+              pad.confirm_held = input.confirm_held;
+            }
           }
           if (!help_swallow_back_) {
             pad.back = input.back;
@@ -9059,6 +9090,106 @@ void HostWindow::xrThreadMain() {
         showControlsHelp();
         help_shown = true;
       }
+
+      // Laser, grab, and seek-bar aim need this frame's predicted display time.
+      scene.set_controller_aim({});
+      if (input.vr_controller && (input.laser_held || grabbing || input.grip_pressed || vr_confirm_pending)) {
+        const bool hud_on = menu.visible() || menu.controls_visible() || menu.seek_bar_only();
+        const bool vr_video = opt_.projection != vrp::ProjectionMode::Flat;
+        vrp::HudPlaneLayout hud_plane = scene.hud_layout();
+        auto aim = xr.locate_controller_aim(fi.display_time, fi.head, hud_on ? &hud_plane : nullptr);
+        if (aim.active && !hud_on && vr_video) {
+          float dist = 0.f;
+          XrVector3f hit{};
+          if (vrp::ray_intersect_sphere(aim.pose, scene.screen_pose().position, scene.sphere_radius(), dist,
+                                        hit)) {
+            aim.hud_hit = true;
+            aim.screen_hit = true;
+            aim.hit_dist = dist;
+            aim.hit = hit;
+          }
+        }
+        if (aim.active && aim.hud_hit && hud_on) {
+          menu.hover_pointer(aim.hud_u, aim.hud_v, hud_w_, hud_h_);
+        }
+        if (vr_confirm_pending && aim.active && aim.hud_hit) {
+          vrp::VrMenu::PadInput click;
+          click.confirm = true;
+          const auto late = menu.update(click, 0.f);
+          if (late.open_video && !late.video_path.empty()) {
+            if (open_media(late.video_path)) {
+              play_wanted = true;
+              show_idle_screen = false;
+              decoder.play();
+            }
+          } else if (late.open_live && !late.live_url.empty()) {
+            const QString live_url = QString::fromStdString(late.live_url);
+            QMetaObject::invokeMethod(
+                this, [this, live_url] { startLiveFromHmd(live_url); }, Qt::QueuedConnection);
+          } else if (late.play_toggle) {
+            if (decoder.is_playing() || decoder.is_priming()) pause_av_rewind();
+            else resume_after_pause();
+          } else if (late.apply_format) {
+            apply_projection(late.projection, late.stereo, late.stereo_full);
+          } else if (late.stop) {
+            play_wanted = false;
+            decoder.pause();
+            decoder.seek_to(0.0);
+            if (audio.is_open()) audio.stop();
+          }
+          if (late.seek_start && decoder.is_open()) {
+            begin_decoder_seek(0.0, /*stop_seek=*/false);
+          }
+          if ((std::fabs(late.volume_delta) > 0.f || late.mute_changed) && audio.is_open()) {
+            audio.set_volume(menu.muted() ? 0.f : menu.volume());
+          }
+          hud_paint();
+        }
+        vr_confirm_pending = false;
+
+        const auto scrub = menu.tick_seek_bar(input.laser_held, input.stick_x, static_cast<float>(dt));
+        if (scrub.seek_scrubbing && decoder.is_open()) {
+          decoder.set_seek_scrubbing(true);
+          if (std::fabs(decoder.position() - scrub.seek_sec) > 0.04) {
+            begin_decoder_seek(scrub.seek_sec, /*stop_seek=*/false);
+          }
+          hud_paint();
+        }
+        if (scrub.seek_commit && decoder.is_open()) {
+          begin_decoder_seek(scrub.seek_sec, /*stop_seek=*/false);
+          decoder.set_seek_scrubbing(false);
+          decoder.play();
+          play_wanted = true;
+          hud_paint();
+        }
+
+        if (grabbing) {
+          if (!input.grip_held || !aim.active) grabbing = false;
+          else scene.set_screen_pose(vrp::grab_follow(aim.pose, grab_ctrl_start, grab_screen_start));
+        } else if (input.grip_pressed && !menu.visible() && !menu.controls_visible() && vr_video &&
+                   input.laser_held && aim.active && aim.screen_hit) {
+          grabbing = true;
+          grab_ctrl_start = aim.pose;
+          grab_screen_start = scene.screen_pose();
+        } else if (input.grip_pressed) {
+          menu.playback_button();
+          hud_paint();
+        }
+
+        if ((input.laser_held || grabbing) && (hud_on || vr_video)) scene.set_controller_aim(aim);
+      } else if (grabbing && !input.grip_held) {
+        grabbing = false;
+      } else {
+        const auto scrub = menu.tick_seek_bar(false, 0.f, static_cast<float>(dt));
+        if (scrub.seek_commit && decoder.is_open()) {
+          begin_decoder_seek(scrub.seek_sec, /*stop_seek=*/false);
+          decoder.set_seek_scrubbing(false);
+          decoder.play();
+          play_wanted = true;
+          hud_paint();
+        }
+      }
+      vr_confirm_pending = false;
 
       // No prebuilt strip — scrub/seek show decoder frames via the normal path.
       constexpr bool show_thumb = false;

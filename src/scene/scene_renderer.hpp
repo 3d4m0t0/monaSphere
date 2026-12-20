@@ -3,6 +3,7 @@
 #include "options.hpp"
 #include "ui/hud_mesh.hpp"
 #include "video/video_decoder.hpp"
+#include "xr/controller_aim.hpp"
 #include "xr/xr_vulkan_app.hpp"
 
 #include <vulkan/vulkan.h>
@@ -19,6 +20,12 @@ class SceneRenderer {
   void shutdown();
 
   void set_projection(ProjectionMode mode, StereoLayout stereo, float flat_fov_deg, float distance);
+  /** VR content pose (grab). Identity = default placement. */
+  void set_screen_pose(const XrPosef& pose) { screen_pose_ = pose; }
+  XrPosef screen_pose() const { return screen_pose_; }
+  /** 180/360 sphere radius in meters (distance cycle). */
+  void set_sphere_radius(float radius_m);
+  float sphere_radius() const { return sphere_radius_; }
   /** Content width/height for Flat screen sizing (default 16:9). */
   void set_content_aspect(float width_over_height);
   /** Extra yaw/pitch (radians) around the head. HUD stays locked to the real pose. */
@@ -61,6 +68,11 @@ class SceneRenderer {
   /** World size of the HUD quad. y_offset_m shifts the quad up. */
   void set_hud_layout(float half_width_m, float distance_m, float aspect_h_over_w = 0.f,
                       float y_offset_m = 0.f);
+  HudPlaneLayout hud_layout() const {
+    return {hud_half_w_, hud_distance_, hud_aspect_, hud_y_};
+  }
+  /** Controller laser + HUD cursor for the next render_frame. */
+  void set_controller_aim(const ControllerAimState& aim);
   /**
    * File-dialog preview card in app space.
    * world_half_w / x / y / distance in meters; pitch_deg reclines into depth (0..90).
@@ -134,6 +146,8 @@ class SceneRenderer {
   StereoLayout stereo_ = StereoLayout::Mono;
   float flat_fov_deg_ = 70.f;
   float distance_ = 4.f;
+  float sphere_radius_ = 10.f;
+  XrPosef screen_pose_{{0.f, 0.f, 0.f, 1.f}, {0.f, 0.f, 0.f}};
   float content_aspect_ = 16.f / 9.f;
   float look_yaw_ = 0.f;
   float look_pitch_ = 0.f;
@@ -240,6 +254,11 @@ class SceneRenderer {
   VkDescriptorSet dset_ = VK_NULL_HANDLE;
   VkDescriptorSet hud_dset_ = VK_NULL_HANDLE;
   VkDescriptorSet thumb_dset_ = VK_NULL_HANDLE;
+  VkDescriptorSet solid_dset_ = VK_NULL_HANDLE;
+  VkImage solid_image_ = VK_NULL_HANDLE;
+  VkDeviceMemory solid_mem_ = VK_NULL_HANDLE;
+  VkImageView solid_view_ = VK_NULL_HANDLE;
+  VkSampler solid_sampler_ = VK_NULL_HANDLE;
   VkPipelineLayout layout_ = VK_NULL_HANDLE;
   VkPipeline pipeline_ = VK_NULL_HANDLE;
   VkShaderModule vert_ = VK_NULL_HANDLE;
@@ -247,6 +266,8 @@ class SceneRenderer {
 
   VkBuffer vbo_quad_ = VK_NULL_HANDLE;
   VkDeviceMemory vbo_quad_mem_ = VK_NULL_HANDLE;
+  VkBuffer vbo_beam_ = VK_NULL_HANDLE;
+  VkDeviceMemory vbo_beam_mem_ = VK_NULL_HANDLE;
   VkBuffer vbo_hud_ = VK_NULL_HANDLE;
   VkDeviceMemory vbo_hud_mem_ = VK_NULL_HANDLE;
   void* hud_mapped_ = nullptr;
@@ -285,6 +306,7 @@ class SceneRenderer {
   float hud_half_w_ = 0.55f;
   float hud_aspect_ = 1.05f;
   float hud_y_ = 0.f;
+  ControllerAimState aim_{};
   bool thumb_visible_ = false;
   ProjectionMode thumb_mode_ = ProjectionMode::Flat;
   StereoLayout thumb_stereo_ = StereoLayout::Mono;

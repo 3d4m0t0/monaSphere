@@ -1478,6 +1478,218 @@ void VrMenu::go_back() {
 
 void VrMenu::bump() { ++gen_; }
 
+void VrMenu::hover_pointer(float u, float v, int tex_w, int tex_h) {
+  if (tex_w <= 0 || tex_h <= 0) return;
+  const int px = static_cast<int>(std::clamp(u, 0.f, 1.f) * static_cast<float>(tex_w));
+  const int py = static_cast<int>(std::clamp(v, 0.f, 1.f) * static_cast<float>(tex_h));
+  pointer_px_ = px;
+  pointer_py_ = py;
+  pointer_tex_w_ = tex_w;
+  pointer_tex_h_ = tex_h;
+
+  if (controls_visible_) {
+    const bool has_info = !info_video_codec_.empty() || !info_res_.empty() || !info_audio_codec_.empty();
+    const int info_h = has_info ? 72 : 0;
+    constexpr int kFootH = 40;
+    constexpr int kTitleOff = 4;
+    constexpr int kTitleH = 24;
+    constexpr int kTitleScrubGap = 8;
+    const int scrub_off = kTitleOff + kTitleH + kTitleScrubGap;
+    const int transport_off = scrub_off + 18;
+    const int info_off = transport_off + 45 + 8;
+    const int above_foot = has_info ? (info_off + (info_h - 8)) : (transport_off + 45 + 10);
+    const int panel_h = above_foot + kFootH;
+    const int panel_y = tex_h - panel_h;
+    constexpr int kTransportSq = 45;
+    constexpr int kBtnGap = 4;
+    constexpr int kGroupGap = 6;
+    constexpr int kVolW = 118;
+    constexpr int kAudioW = 90;
+    constexpr int kFmtW = 90;
+    const int row_w = kTransportSq * 6 + kBtnGap * 5 + kGroupGap + kTransportSq + kBtnGap + kVolW +
+                      kGroupGap + kAudioW + kBtnGap + kFmtW;
+    const int panel_w = row_w + 24;
+    const int panel_x = std::max(0, (tex_w - panel_w) / 2);
+    const int y = panel_y + transport_off;
+    int x = panel_x + 12;
+    auto hit = [&](int w, int h) { return px >= x && px < x + w && py >= y && py < y + h; };
+    for (int i = 0; i < 6; ++i) {
+      if (hit(kTransportSq, kTransportSq)) {
+        if (transport_cursor_ != i) {
+          transport_cursor_ = i;
+          bump();
+        }
+        return;
+      }
+      x += kTransportSq + kBtnGap;
+    }
+    x += kGroupGap;
+    const int chips[4] = {kMute, kVolume, kAudioTrack, kFormat};
+    const int widths[4] = {kTransportSq, kVolW, kAudioW, kFmtW};
+    for (int i = 0; i < 4; ++i) {
+      if (hit(widths[i], kTransportSq)) {
+        if (transport_cursor_ != chips[i]) {
+          transport_cursor_ = chips[i];
+          bump();
+        }
+        return;
+      }
+      x += widths[i] + kBtnGap;
+    }
+    return;
+  }
+
+  if (!visible_) return;
+  if (screen_ == Screen::Browser || screen_ == Screen::AppMenu) {
+    const int list_top = screen_ == Screen::AppMenu ? ((tex_h - (48 + std::max(1, static_cast<int>(entries_.size())) * 34 + 44)) / 2 + 48) : 64;
+    const int row_h = 34;
+    if (py < list_top) return;
+    const int row = static_cast<int>(scroll_f_) + (py - list_top) / row_h;
+    if (row < 0 || row >= static_cast<int>(entries_.size())) return;
+    if (cursor_ != row) {
+      cursor_ = row;
+      sync_list_pose();
+      bump();
+    }
+  } else if (screen_ == Screen::Format) {
+    const int row = (py - 80) / 44;
+    const int n = format_option_count();
+    if (row >= 0 && row < n && format_cursor_ != row) {
+      format_cursor_ = row;
+      bump();
+    }
+  }
+}
+
+VrMenu::Output VrMenu::tick_seek_bar(bool r2_held, float stick_x, float dt) {
+  Output out;
+  const bool bar_up = controls_visible_ || seek_bar_only_;
+  if (!bar_up || duration_sec_ <= 0 || (controls_visible_ && controls_edit_ != ControlsEdit::None)) {
+    if (bar_scrubbing_ && !r2_held) {
+      out.seek_commit = true;
+      out.seek = true;
+      out.seek_sec = bar_scrub_sec_;
+      bar_scrubbing_ = false;
+      bump();
+    } else if (!r2_held) {
+      bar_scrubbing_ = false;
+    }
+    return out;
+  }
+
+  const bool has_info = !info_video_codec_.empty() || !info_res_.empty() || !info_audio_codec_.empty();
+  const int info_h = has_info ? 72 : 0;
+  constexpr int kFootH = 40;
+  const int scrub_off = 4 + 24 + 8;
+  const int transport_off = scrub_off + 18;
+  const int info_off = transport_off + 45 + 8;
+  const int above_foot = has_info ? (info_off + (info_h - 8)) : (transport_off + 45 + 10);
+  const int panel_h = above_foot + kFootH;
+  const int panel_y = pointer_tex_h_ - panel_h;
+  const int row_w = 45 * 6 + 4 * 5 + 6 + 45 + 4 + 118 + 6 + 90 + 4 + 90;
+  const int panel_w = row_w + 24;
+  const int panel_x = std::max(0, (pointer_tex_w_ - panel_w) / 2);
+  const int bar_x = panel_x + 12;
+  const int bar_w = std::max(40, panel_w - 24 - 168 - 10);
+  const int scrub_y = panel_y + scrub_off;
+  const bool on_bar = pointer_px_ >= bar_x && pointer_px_ < bar_x + bar_w && pointer_py_ >= scrub_y - 10 &&
+                      pointer_py_ < scrub_y + 20;
+
+  auto time_at = [&](int px) {
+    const float t = std::clamp(static_cast<float>(px - bar_x) / static_cast<float>(bar_w), 0.f, 1.f);
+    return static_cast<double>(t) * duration_sec_;
+  };
+
+  if (r2_held && (on_bar || bar_scrubbing_)) {
+    if (!bar_scrubbing_) {
+      bar_scrubbing_ = true;
+      bar_scrub_sec_ = on_bar ? time_at(pointer_px_) : position_sec_;
+      out.seek_scrubbing = true;
+      out.seek_sec = bar_scrub_sec_;
+      seek_bar_sec_ = bar_scrub_sec_;
+      seek_bar_hold_ = true;
+      bump();
+    } else {
+      const double before = bar_scrub_sec_;
+      if (std::fabs(stick_x) > 0.25f) {
+        const double span = std::max(30.0, duration_sec_ * 0.25);
+        bar_scrub_sec_ += static_cast<double>(stick_x) * span * static_cast<double>(dt);
+      } else if (on_bar) {
+        bar_scrub_sec_ = time_at(pointer_px_);
+      }
+      bar_scrub_sec_ = std::clamp(bar_scrub_sec_, 0.0, duration_sec_);
+      seek_bar_sec_ = bar_scrub_sec_;
+      out.seek_scrubbing = true;
+      out.seek_sec = bar_scrub_sec_;
+      if (std::fabs(bar_scrub_sec_ - before) > 0.01) bump();
+    }
+    return out;
+  }
+
+  if (bar_scrubbing_ && !r2_held) {
+    out.seek_commit = true;
+    out.seek = true;
+    out.seek_sec = bar_scrub_sec_;
+    bar_scrubbing_ = false;
+    bump();
+  }
+  return out;
+}
+
+void VrMenu::set_vr_hints(bool on) {
+  if (vr_hints_ == on) return;
+  vr_hints_ = on;
+  bump();
+}
+
+VrMenu::Output VrMenu::playback_button() {
+  Output out;
+  if (controls_visible_ && controls_edit_ != ControlsEdit::None) {
+    if (controls_edit_ == ControlsEdit::Volume && volume_ != pick_volume_) {
+      out.volume_delta = pick_volume_ - volume_;
+      volume_ = pick_volume_;
+      save_volume();
+    }
+    close_controls_edit();
+    bump();
+    return out;
+  }
+  if (visible_) {
+    visible_ = false;
+  }
+  controls_visible_ = !controls_visible_;
+  if (controls_visible_) {
+    screen_ = Screen::Player;
+    close_controls_edit();
+  } else {
+    close_controls_edit();
+  }
+  bump();
+  return out;
+}
+
+bool VrMenu::close_button() {
+  if (controls_visible_ && controls_edit_ != ControlsEdit::None) {
+    close_controls_edit();
+    bump();
+    return true;
+  }
+  if (controls_visible_) {
+    controls_visible_ = false;
+    close_controls_edit();
+    bump();
+    return true;
+  }
+  if (!visible_) return false;
+  if (screen_ == Screen::AppMenu) {
+    visible_ = false;
+    bump();
+    return true;
+  }
+  go_back();
+  return true;
+}
+
 VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
   Output out;
   poll_dlna_job();
@@ -2035,56 +2247,61 @@ void VrMenu::publish_hud_snapshot() {
     s.title = media_name_.empty() ? "Playback" : media_name_;
     switch (controls_edit_) {
       case ControlsEdit::Volume:
-        s.hint = "L/R: vol  stick: analog  A: OK  B: cancel";
+        s.hint = vr_hints_ ? "Stick: vol  R2: OK  ○: close" : "L/R: vol  stick: analog  A: OK  B: cancel";
         break;
       case ControlsEdit::FormatPick:
       case ControlsEdit::AudioTrackPick:
-        s.hint = "Up/Down: pick  A: OK  B: cancel";
+        s.hint = vr_hints_ ? "Stick: pick  R2: OK  ○: close" : "Up/Down: pick  A: OK  B: cancel";
         break;
       default:
-        s.hint = "L/R: move  Up+A: faster  Down+A: slower  A: OK  B: close";
+        s.hint = vr_hints_ ? "Stick: move  R2: OK  ○: close  R1: playback"
+                           : "L/R: move  Up+A: faster  Down+A: slower  A: OK  B: close";
         break;
     }
   } else if (screen_ == Screen::AppMenu) {
     s.title = app_live_label_.empty() ? "アプリ" : app_live_label_;
-    s.hint = "A: decide  B: close";
+    s.hint = vr_hints_ ? "R2: decide  ○: close" : "A: decide  B: close";
   } else if (place_ == Place::Roots) {
     s.title = "monaSphere";
-    s.hint = "A: open  B: back";
+    s.hint = vr_hints_ ? "R2: open  ○: back" : "A: open  B: back";
     s.root = true;
   } else if (place_ == Place::AppsList) {
     s.title = "アプリ";
-    s.hint = desktop_apps_.empty() ? "conf: live_desktop_app[N]=Name|exec  B: back"
-                                   : "A: open  B: back";
+    s.hint = desktop_apps_.empty()
+                 ? (vr_hints_ ? "conf: live_desktop_app[N]=Name|exec  ○: back"
+                              : "conf: live_desktop_app[N]=Name|exec  B: back")
+                 : (vr_hints_ ? "R2: open  ○: back" : "A: open  B: back");
   } else if (place_ == Place::AppTitles) {
     if (desktop_app_focus_ >= 0 && desktop_app_focus_ < static_cast<int>(desktop_apps_.size())) {
       s.title = desktop_apps_[static_cast<size_t>(desktop_app_focus_)].name;
     } else {
       s.title = "アプリ";
     }
-    s.hint = "A: open  B: back";
+    s.hint = vr_hints_ ? "R2: open  ○: back" : "A: open  B: back";
   } else if (place_ == Place::NetworkHub) {
     s.title = "ネットワーク";
-    s.hint = "A: open  B: back";
+    s.hint = vr_hints_ ? "R2: open  ○: back" : "A: open  B: back";
   } else if (place_ == Place::NetworkList) {
     s.title = "DLNA";
-    s.hint = network_busy() ? "読み込み中…  B: キャンセル" : "A: open  B: back  (再入で再検索)";
+    s.hint = network_busy() ? (vr_hints_ ? "読み込み中…  ○: キャンセル" : "読み込み中…  B: キャンセル")
+                            : (vr_hints_ ? "R2: open  ○: back  (再入で再検索)" : "A: open  B: back  (再入で再検索)");
   } else if (place_ == Place::NetworkTree) {
     if (dlna_server_index_ >= 0 && dlna_server_index_ < static_cast<int>(dlna_servers_.size())) {
       s.title = dlna_servers_[static_cast<size_t>(dlna_server_index_)].friendly_name;
     } else {
       s.title = "DLNA";
     }
-    s.hint = network_busy() ? "読み込み中…  B: キャンセル" : "A: open  B: back";
+    s.hint = network_busy() ? (vr_hints_ ? "読み込み中…  ○: キャンセル" : "読み込み中…  B: キャンセル")
+                            : (vr_hints_ ? "R2: open  ○: back" : "A: open  B: back");
   } else if (place_ == Place::RemovableList) {
     s.title = "USB";
-    s.hint = "A: open  B: back";
+    s.hint = vr_hints_ ? "R2: open  ○: back" : "A: open  B: back";
   } else if (place_ == Place::RemovableTree) {
     s.title = cwd_.filename().empty() ? cwd_.string() : cwd_.filename().string();
-    s.hint = "A: open  B: back";
+    s.hint = vr_hints_ ? "R2: open  ○: back" : "A: open  B: back";
   } else {
     s.title = (cwd_ == home_) ? "Home" : cwd_.filename().string();
-    s.hint = "A: open  B: back";
+    s.hint = vr_hints_ ? "R2: open  ○: back" : "A: open  B: back";
   }
   s.entries = entries_;
   s.cursor = cursor_;
