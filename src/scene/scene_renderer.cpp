@@ -190,6 +190,10 @@ void SceneRenderer::set_projection(ProjectionMode mode, StereoLayout stereo, flo
   distance_ = distance;
 }
 
+void SceneRenderer::set_sphere_radius(float radius_m) {
+  if (radius_m > 1.f && radius_m < 40.f) sphere_radius_ = radius_m;
+}
+
 void SceneRenderer::set_content_aspect(float width_over_height) {
   if (width_over_height > 0.05f && width_over_height < 50.f) {
     content_aspect_ = width_over_height;
@@ -618,7 +622,7 @@ void SceneRenderer::draw_view(uint32_t view_index, const XrView& view, ViewSwapc
 
   Mat4 view_mat = invert_rigid(pose_to_matrix(view.pose));
   Mat4 proj = projection_fov(view.fov, 0.05f, 100.f);
-  Mat4 model = Mat4::identity();
+  Mat4 model = pose_to_matrix(screen_pose_);
 
   if (mode_ == ProjectionMode::Flat) {
     // FOV defines horizontal half-extent; height follows content aspect.
@@ -629,9 +633,16 @@ void SceneRenderer::draw_view(uint32_t view_index, const XrView& view, ViewSwapc
     // Mesh is built as half-size (aspect×1) with aspect=16/9.
     constexpr float mesh_half_w = 16.f / 9.f;
     constexpr float mesh_half_h = 1.f;
-    model.m[0] = half_w / mesh_half_w;
-    model.m[5] = half_h / mesh_half_h;
-    model.m[14] = -distance_;
+    Mat4 local = Mat4::identity();
+    local.m[0] = half_w / mesh_half_w;
+    local.m[5] = half_h / mesh_half_h;
+    local.m[14] = -distance_;
+    model = Mat4::mul(model, local);
+  } else {
+    Mat4 local = Mat4::identity();
+    const float s = sphere_radius_ / 10.f;
+    local.m[0] = local.m[5] = local.m[10] = s;
+    model = Mat4::mul(model, local);
   }
 
   PushConstants pc{};

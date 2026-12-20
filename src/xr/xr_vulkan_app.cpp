@@ -142,10 +142,11 @@ void XrVulkanApp::shutdown() {
   actions_ready_ = false;
   play_action_ = seek_back_action_ = seek_fwd_action_ = recenter_action_ = XR_NULL_HANDLE;
   navigate_action_ = confirm_action_ = trigger_float_action_ = XR_NULL_HANDLE;
-  back_action_ = menu_toggle_action_ = XR_NULL_HANDLE;
+  back_action_ = cross_action_ = menu_toggle_action_ = XR_NULL_HANDLE;
   grip_bool_action_ = grip_float_action_ = XR_NULL_HANDLE;
   aim_pose_action_ = XR_NULL_HANDLE;
   trigger_float_was_down_ = false;
+  grip_was_down_ = false;
 
   if (session_) {
     xrDestroySession(session_);
@@ -624,7 +625,8 @@ void XrVulkanApp::create_actions() {
   make_vec2("navigate", "Navigate", &navigate_action_);
   make_bool("confirm", "Trigger Confirm", &confirm_action_);
   make_float("trigger_value", "Trigger Value", &trigger_float_action_);
-  make_bool("back", "Circle Playback", &back_action_);
+  make_bool("back", "Circle Distance", &back_action_);
+  make_bool("cross", "Cross FSR", &cross_action_);
   make_bool("menu_toggle", "PS Menu", &menu_toggle_action_);
   make_bool("grip_click", "Grip Click", &grip_bool_action_);
   make_float("grip_value", "Grip Value", &grip_float_action_);
@@ -664,28 +666,26 @@ void XrVulkanApp::create_actions() {
     return controller_profile_ == ControllerProfile::Auto || controller_profile_ == p;
   };
 
-  // Khronos simple — select = execute; menu = PS; laser always armed (no grip)
+  // Khronos simple — select = trigger/laser; menu = PS
   if (want(ControllerProfile::Simple)) {
     suggest("/interaction_profiles/khr/simple_controller",
             {{confirm_action_, hand_path(primary, "select/click")},
              {menu_toggle_action_, hand_path(primary, "menu/click")},
+             {grip_bool_action_, hand_path(secondary, "select/click")},
              {back_action_, hand_path(secondary, "menu/click")},
-             {recenter_action_, hand_path(secondary, "select/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
-  // Oculus Touch / PSVR2 Sense (Monado): R1=squeeze, trigger=execute, ○=B/Y, PS=menu/system
-  // Official paths: squeeze/value + trigger/value (no */click); menu on left, system on right.
+  // Oculus Touch / PSVR2 Sense: R2 laser, R1 grip, ○ distance, ✕ FSR, stick seek
   if (want(ControllerProfile::OculusTouch)) {
     suggest("/interaction_profiles/oculus/touch_controller",
             {{navigate_action_, hand_path(primary, "thumbstick")},
              {trigger_float_action_, hand_path(primary, "trigger/value")},
              {grip_float_action_, hand_path(primary, "squeeze/value")},
-             {back_action_, hand_path(primary, left ? "y/click" : "b/click")},  // ○
+             {back_action_, hand_path(primary, left ? "y/click" : "b/click")},   // ○
+             {cross_action_, hand_path(primary, left ? "x/click" : "a/click")},  // ✕
              {menu_toggle_action_, left ? hand_path("left", "menu/click")
                                         : hand_path("right", "system/click")},  // PS
-             {seek_back_action_, hand_path(secondary, left ? "a/click" : "x/click")},
-             {seek_fwd_action_, hand_path(primary, "thumbstick/click")},
              {recenter_action_, left ? hand_path("right", "system/click")
                                      : hand_path("left", "menu/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
@@ -710,8 +710,8 @@ void XrVulkanApp::create_actions() {
             {{navigate_action_, hand_path(primary, "trackpad")},
              {confirm_action_, hand_path(primary, "trigger/click")},
              {grip_bool_action_, hand_path(primary, "squeeze/click")},
-             {back_action_, hand_path(primary, "trackpad/click")},
-             {menu_toggle_action_, hand_path(primary, "menu/click")},
+             {back_action_, hand_path(primary, "menu/click")},
+             {menu_toggle_action_, hand_path(secondary, "menu/click")},
              {recenter_action_, hand_path(secondary, "trackpad/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
@@ -723,14 +723,13 @@ void XrVulkanApp::create_actions() {
              {confirm_action_, hand_path(primary, "trigger/click")},
              {grip_float_action_, hand_path(primary, "squeeze/value")},
              {back_action_, hand_path(primary, "b/click")},
+             {cross_action_, hand_path(primary, "a/click")},
              {menu_toggle_action_, hand_path(primary, "system/click")},
-             {seek_back_action_, hand_path(secondary, "a/click")},
-             {seek_fwd_action_, hand_path(primary, "thumbstick/click")},
              {recenter_action_, hand_path(secondary, "thumbstick/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
-  // Google Daydream (3DoF): trackpad touch = grip (laser), select = trigger execute
+  // Google Daydream (3DoF): select = trigger/laser, trackpad click = ○ distance, touch = grip
   if (want(ControllerProfile::Daydream)) {
     suggest("/interaction_profiles/google/daydream_controller",
             {{navigate_action_, hand_path(primary, "trackpad")},
@@ -1104,8 +1103,9 @@ XrVulkanApp::InputState XrVulkanApp::poll_actions() {
   st.recenter = edge(recenter_action_);
   st.confirm = edge(confirm_action_);
   st.confirm_held = action_down(confirm_action_);
-  st.back = edge(back_action_);
-  st.back_held = action_down(back_action_);
+  st.laser_held = st.confirm_held;
+  st.circle_pressed = edge(back_action_);
+  st.cross_pressed = edge(cross_action_);
   st.menu_toggle = edge(menu_toggle_action_);
 
   // Grip / R1: bool click/touch and/or squeeze value.
@@ -1118,8 +1118,8 @@ XrVulkanApp::InputState XrVulkanApp::poll_actions() {
       st.grip_held = true;
     }
   }
-  // Simple controller has no separate grip — laser is always armed.
-  if (controller_profile_ == ControllerProfile::Simple) st.grip_held = true;
+  st.grip_pressed = st.grip_held && !grip_was_down_;
+  grip_was_down_ = st.grip_held;
 
   // Analog trigger → confirm edge (Microsoft motion etc.).
   if (trigger_float_action_) {
@@ -1127,11 +1127,14 @@ XrVulkanApp::InputState XrVulkanApp::poll_actions() {
     gi.action = trigger_float_action_;
     XrActionStateFloat f{XR_TYPE_ACTION_STATE_FLOAT};
     bool down = false;
+    bool laser = false;
     if (XR_SUCCEEDED(xrGetActionStateFloat(session_, &gi, &f)) && f.isActive) {
-      down = f.currentState > 0.7f;
+      laser = f.currentState > 0.35f;
+      down = f.currentState > 0.75f;
     }
     if (down && !trigger_float_was_down_) st.confirm = true;
     if (down) st.confirm_held = true;
+    if (laser) st.laser_held = true;
     trigger_float_was_down_ = down;
   }
 

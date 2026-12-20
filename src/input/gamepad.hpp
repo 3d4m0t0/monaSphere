@@ -15,18 +15,19 @@ class GamepadInput {
     std::string name;
     float stick_x = 0.f;
     float stick_y = 0.f;  // +up
-    bool confirm = false;  // A edge
-    bool confirm_held = false;  // A level
-    bool back = false;     // B edge
-    bool back_held = false;  // B level (for long-press)
+    bool confirm = false;  // A / R2 edge
+    bool confirm_held = false;
+    bool back = false;
+    bool back_held = false;
     bool menu_toggle = false;  // Start/Guide short press
-    bool recenter = false;     // Start/Guide long press
-    bool seek_back = false;    // LB
-    bool seek_forward = false; // RB
-    /** True while LB/RB key-repeat is active (after initial delay, until release). */
+    bool recenter = false;     // Start long press
+    bool seek_back = false;
+    bool seek_forward = false;
     bool seek_scrubbing = false;
-    /** R1 held — mirrors XR grip (laser N/A on gamepad). */
-    bool grip_held = false;
+    bool grip_held = false;      // R1 held
+    bool grip_pressed = false;   // R1 edge — playback
+    bool circle_pressed = false; // ○ edge — distance
+    bool cross_pressed = false;  // ✕ edge — FSR
   };
 
   GamepadInput();
@@ -47,14 +48,10 @@ class GamepadInput {
   bool sdl_ready_ = false;
   int device_index_ = -1;
   void* controller_ = nullptr;
-  bool prev_a_ = false;
-  bool prev_b_ = false;
-  bool lb_held_ = false;
-  bool rb_held_ = false;
-  bool lb_repeating_ = false;
-  bool rb_repeating_ = false;
-  std::chrono::steady_clock::time_point lb_next_{};
-  std::chrono::steady_clock::time_point rb_next_{};
+  bool prev_trigger_ = false;
+  bool prev_cross_ = false;
+  bool prev_circle_ = false;
+  bool prev_grip_ = false;
   bool start_down_ = false;
   bool start_long_fired_ = false;
   std::chrono::steady_clock::time_point start_down_at_{};

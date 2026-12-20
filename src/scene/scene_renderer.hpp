@@ -18,6 +18,13 @@ class SceneRenderer {
   void shutdown();
 
   void set_projection(ProjectionMode mode, StereoLayout stereo, float flat_fov_deg, float distance);
+  /** VR content pose (grab). Identity = default placement. */
+  void set_screen_pose(const XrPosef& pose) { screen_pose_ = pose; }
+  XrPosef screen_pose() const { return screen_pose_; }
+  /** 180/360 sphere radius in meters (distance cycle). */
+  void set_sphere_radius(float radius_m);
+  float sphere_radius() const { return sphere_radius_; }
+  ProjectionMode projection_mode() const { return mode_; }
   /** Content width/height for Flat screen sizing (default 16:9). */
   void set_content_aspect(float width_over_height);
   void set_texture(VkImageView view, VkSampler sampler);
@@ -63,6 +70,8 @@ class SceneRenderer {
   StereoLayout stereo_ = StereoLayout::Mono;
   float flat_fov_deg_ = 70.f;
   float distance_ = 4.f;
+  float sphere_radius_ = 10.f;
+  XrPosef screen_pose_{{0.f, 0.f, 0.f, 1.f}, {0.f, 0.f, 0.f}};
   float content_aspect_ = 16.f / 9.f;
 
   VkDescriptorSetLayout dsl_ = VK_NULL_HANDLE;

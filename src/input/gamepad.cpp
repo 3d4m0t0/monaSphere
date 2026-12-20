@@ -124,51 +124,22 @@ GamepadInput::State GamepadInput::poll() {
     return e;
   };
 
-  // Keyboard-style repeat for LB/RB seek: immediate on press, then after delay, then interval.
-  // repeating becomes true on the first auto-repeat and stays until release (prefetch hold).
-  auto key_repeat = [](bool down, bool& held, bool& repeating,
-                       std::chrono::steady_clock::time_point& next,
-                       std::chrono::steady_clock::time_point now) -> bool {
-    constexpr auto kInitial = std::chrono::milliseconds(400);
-    constexpr auto kInterval = std::chrono::milliseconds(120);
-    if (!down) {
-      held = false;
-      repeating = false;
-      return false;
-    }
-    if (!held) {
-      held = true;
-      repeating = false;
-      next = now + kInitial;
-      return true;
-    }
-    if (now >= next) {
-      next = now + kInterval;
-      repeating = true;
-      return true;
-    }
-    return false;
-  };
-
   const bool a = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_A) != 0;  // ✕
   const bool b = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_B) != 0;  // ○
   const bool start = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START) != 0;
   const bool guide = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_GUIDE) != 0;  // PS
-  const bool lb = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) != 0;
-  const bool rb = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) != 0;
+  const bool rb = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) != 0;  // R1
   const float r2 = axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
 
-  // R2 trigger or ✕ = execute; ○ = playback dialog; PS/Start short = menu
+  // R2 = confirm; ✕ = FSR; ○ = distance; R1 = playback; stick = seek; PS = menu
   const bool trigger = r2 > 0.55f;
-  st.confirm = edge(a || trigger, prev_a_);
-  st.confirm_held = a || trigger;
-  st.back = edge(b, prev_b_);
-  st.back_held = b;
-  st.grip_held = false;  // laser is XR-only; LB/RB stay seek on gamepad
+  st.confirm = edge(trigger, prev_trigger_);
+  st.confirm_held = trigger;
+  st.cross_pressed = edge(a, prev_cross_);
+  st.circle_pressed = edge(b, prev_circle_);
+  st.grip_held = rb;
+  st.grip_pressed = edge(rb, prev_grip_);
   const auto now = std::chrono::steady_clock::now();
-  st.seek_back = key_repeat(lb, lb_held_, lb_repeating_, lb_next_, now);
-  st.seek_forward = key_repeat(rb, rb_held_, rb_repeating_, rb_next_, now);
-  st.seek_scrubbing = lb_repeating_ || rb_repeating_;
 
   const bool menu_btn = start || guide;
   if (menu_btn) {

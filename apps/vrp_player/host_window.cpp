@@ -1904,6 +1904,7 @@ void HostWindow::xrThreadMain() {
     vrp::SceneRenderer scene;
     scene.init(xr, shader_dir_.toStdString());
     scene.set_projection(opt_.projection, opt_.stereo, opt_.flat_fov_deg, opt_.screen_distance);
+    scene.set_sphere_radius(10.f);
 
     vrp::Fsr1Upscaler fsr;
     fsr.init(xr.physical_device(), xr.device(), xr.queue(), xr.queue_family(), &xr.queue_mutex(),
@@ -1994,7 +1995,7 @@ void HostWindow::xrThreadMain() {
     if (use_gamepad) {
       if (gamepad.ensure_open()) {
         QMetaObject::invokeMethod(
-            this, [this] { appendLog(tr("Input: gamepad (R2/✕ OK, ○ playback, PS menu)")); },
+            this, [this] { appendLog(tr("Input: gamepad (○ distance, ✕ FSR, R1 playback, stick seek, PS menu)")); },
             Qt::QueuedConnection);
       } else {
         QMetaObject::invokeMethod(
@@ -2180,6 +2181,43 @@ void HostWindow::xrThreadMain() {
     XrCompositionLayerProjection layer{};
     auto last_status = std::chrono::steady_clock::now();
     bool force_fsr_refresh = true;
+    constexpr float kFlatDist[] = {2.f, 3.f, 4.f, 6.f, 8.f};
+    constexpr float kSphereDist[] = {6.f, 8.f, 10.f, 12.f, 14.f};
+    int flat_dist_i = 2;
+    for (int i = 0; i < 5; ++i) {
+      if (std::fabs(opt_.screen_distance - kFlatDist[i]) < 0.05f) flat_dist_i = i;
+    }
+    int sphere_dist_i = 2;
+    bool grabbing = false;
+    XrPosef grab_ctrl_start = vrp::pose_identity();
+    XrPosef grab_screen_start = vrp::pose_identity();
+    bool stick_back_held = false, stick_fwd_held = false;
+    bool stick_back_rep = false, stick_fwd_rep = false;
+    auto stick_back_next = std::chrono::steady_clock::time_point{};
+    auto stick_fwd_next = std::chrono::steady_clock::time_point{};
+    auto stick_repeat = [](bool down, bool& held, bool& repeating,
+                           std::chrono::steady_clock::time_point& next,
+                           std::chrono::steady_clock::time_point t) -> bool {
+      constexpr auto kInitial = std::chrono::milliseconds(400);
+      constexpr auto kInterval = std::chrono::milliseconds(120);
+      if (!down) {
+        held = false;
+        repeating = false;
+        return false;
+      }
+      if (!held) {
+        held = true;
+        repeating = false;
+        next = t + kInitial;
+        return true;
+      }
+      if (t >= next) {
+        next = t + kInterval;
+        repeating = true;
+        return true;
+      }
+      return false;
+    };
 
     while (!xr_stop_.load() && xr.pump_events()) {
       auto now = std::chrono::steady_clock::now();
@@ -2263,24 +2301,88 @@ void HostWindow::xrThreadMain() {
           input.seek_scrubbing = input.seek_scrubbing || gp.seek_scrubbing;
           input.recenter = input.recenter || gp.recenter;
           input.grip_held = input.grip_held || gp.grip_held;
+          input.grip_pressed = input.grip_pressed || gp.grip_pressed;
+          input.circle_pressed = input.circle_pressed || gp.circle_pressed;
+          input.cross_pressed = input.cross_pressed || gp.cross_pressed;
         } else {
           last_gamepad_name.clear();
         }
       }
-      decoder.set_seek_scrubbing(input.seek_scrubbing);
+
+      if (input.circle_pressed) {
+        if (opt_.projection == vrp::ProjectionMode::Flat) {
+          flat_dist_i = (flat_dist_i + 1) % 5;
+          opt_.screen_distance = kFlatDist[flat_dist_i];
+          scene.set_projection(opt_.projection, opt_.stereo, opt_.flat_fov_deg, opt_.screen_distance);
+          QMetaObject::invokeMethod(
+              this,
+              [this, d = opt_.screen_distance] {
+                appendLog(tr("Distance: %1 m").arg(d, 0, 'f', 0));
+              },
+              Qt::QueuedConnection);
+        } else {
+          sphere_dist_i = (sphere_dist_i + 1) % 5;
+          scene.set_sphere_radius(kSphereDist[sphere_dist_i]);
+          QMetaObject::invokeMethod(
+              this,
+              [this, d = kSphereDist[sphere_dist_i]] {
+                appendLog(tr("Distance: %1 m").arg(d, 0, 'f', 0));
+              },
+              Qt::QueuedConnection);
+        }
+      }
+      if (input.cross_pressed) {
+        const auto mode = static_cast<vrp::FsrMode>((static_cast<int>(fsr.mode()) + 1) % 4);
+        fsr.set_mode(mode);
+        menu.set_fsr(mode);
+        force_fsr_refresh = true;
+        preferred_fsr_ = mode;
+        requestHudPaint();
+        QMetaObject::invokeMethod(
+            this,
+            [this, mode] {
+              preferred_fsr_ = mode;
+              saveAppConf();
+              rebuildFsrMenu();
+              appendLog(QString("FSR1: %1").arg(QString::fromUtf8(vrp::fsr_mode_name(mode))));
+            },
+            Qt::QueuedConnection);
+      }
+
+      const bool hud_before = menu.visible() || menu.controls_visible();
 
       vrp::VrMenu::PadInput pad;
-      pad.stick_x = input.stick_x;
-      pad.stick_y = input.stick_y;
+      // Stick seeks while the HUD is closed; while it is open the stick navigates the UI.
+      pad.stick_x = hud_before ? input.stick_x : 0.f;
+      pad.stick_y = hud_before ? input.stick_y : 0.f;
       pad.confirm = input.confirm;
       pad.confirm_held = input.confirm_held;
       pad.back = input.back;
       pad.back_held = input.back_held;
       pad.menu_toggle = input.menu_toggle;
+      // HUD already open: grip closes / backs out immediately. Closed HUD is decided after aim
+      // so a VR grab (R2 + grip on the screen) does not also open playback.
+      pad.playback_toggle = input.grip_pressed && (use_gamepad || hud_before);
       // Pointer UV is filled after begin_frame (needs predicted time + head pose).
       const bool menu_was = menu.visible();
       const bool controls_was = menu.controls_visible();
       const auto menu_out = menu.update(pad, static_cast<float>(dt));
+      const bool hud_now = menu.visible() || menu.controls_visible();
+      if (!hud_now) {
+        const auto stick_t = std::chrono::steady_clock::now();
+        const bool back = input.stick_x < -0.55f;
+        const bool fwd = input.stick_x > 0.55f;
+        if (stick_repeat(back, stick_back_held, stick_back_rep, stick_back_next, stick_t)) {
+          input.seek_back = true;
+        }
+        if (stick_repeat(fwd, stick_fwd_held, stick_fwd_rep, stick_fwd_next, stick_t)) {
+          input.seek_forward = true;
+        }
+        if (stick_back_rep || stick_fwd_rep) input.seek_scrubbing = true;
+      } else {
+        stick_back_held = stick_fwd_held = stick_back_rep = stick_fwd_rep = false;
+      }
+      decoder.set_seek_scrubbing(input.seek_scrubbing);
       if (menu_out.seek_scrubbing) decoder.set_seek_scrubbing(true);
       if (menu.visible() != menu_was || menu.controls_visible() != controls_was) requestHudPaint();
       if (menu_out.open_video) {
@@ -2513,9 +2615,11 @@ void HostWindow::xrThreadMain() {
       }
       xr.maybe_init_tracking_origin();
 
-      // Laser + aim-select only while Grip/R1 is held (○ / PS work without it).
-      if (!use_gamepad && input.grip_held) {
+      // R2 held: laser. HUD open → aim the panel. VR video → aim the sphere.
+      // Grip on a VR screen (HUD closed, laser on) grabs and follows the controller.
+      if (!use_gamepad && (input.laser_held || grabbing || (input.grip_pressed && !hud_before))) {
         const bool hud_on = menu.visible() || menu.controls_visible();
+        const bool vr_video = opt_.projection != vrp::ProjectionMode::Flat;
         vrp::HudPlaneLayout hud_plane{};
         hud_plane.distance = 1.5f;
         if (menu.visible()) {
@@ -2525,15 +2629,62 @@ void HostWindow::xrThreadMain() {
           hud_plane.half_w = 0.72f;
           hud_plane.aspect = 720.f / 1280.f;
         }
-        const auto aim =
-            xr.locate_controller_aim(fi.display_time, fi.head, hud_on ? &hud_plane : nullptr);
+        auto aim = xr.locate_controller_aim(fi.display_time, fi.head, hud_on ? &hud_plane : nullptr);
+        if (aim.active && !hud_on && vr_video) {
+          float dist = 0.f;
+          XrVector3f hit{};
+          if (vrp::ray_intersect_sphere(aim.pose, scene.screen_pose().position, scene.sphere_radius(),
+                                        dist, hit)) {
+            aim.hud_hit = true;
+            aim.screen_hit = true;
+            aim.hit_dist = dist;
+            aim.hit = hit;
+          }
+        }
         if (aim.active && aim.hud_hit && hud_on) {
           const uint64_t gen0 = menu.snapshot().gen;
           menu.hover_pointer(aim.hud_u, aim.hud_v, hud_w_, hud_h_);
           if (menu.snapshot().gen != gen0) requestHudPaint();
         }
-        scene.set_controller_aim(aim);
+
+        if (grabbing) {
+          if (!input.grip_held || !aim.active) {
+            grabbing = false;
+          } else {
+            scene.set_screen_pose(vrp::grab_follow(aim.pose, grab_ctrl_start, grab_screen_start));
+          }
+        } else if (input.grip_pressed && !hud_before && vr_video && input.laser_held && aim.active &&
+                   aim.screen_hit) {
+          grabbing = true;
+          grab_ctrl_start = aim.pose;
+          grab_screen_start = scene.screen_pose();
+        } else if (input.grip_pressed && !hud_before) {
+          const auto play_out = menu.playback_button();
+          requestHudPaint();
+          if (play_out.fsr_changed) {
+            fsr.set_mode(play_out.fsr);
+            menu.set_fsr(play_out.fsr);
+            force_fsr_refresh = true;
+            preferred_fsr_ = play_out.fsr;
+            QMetaObject::invokeMethod(
+                this,
+                [this, mode = play_out.fsr] {
+                  preferred_fsr_ = mode;
+                  saveAppConf();
+                  rebuildFsrMenu();
+                  appendLog(QString("FSR1: %1").arg(QString::fromUtf8(vrp::fsr_mode_name(mode))));
+                },
+                Qt::QueuedConnection);
+          }
+        }
+
+        if ((input.laser_held || grabbing) && (hud_on || vr_video)) scene.set_controller_aim(aim);
+      } else if (!use_gamepad) {
+        if (grabbing && !input.grip_held) grabbing = false;
       }
+
+      // Gamepad has no laser; grip still opens the playback dialog (handled above via pad).
+
 
       // Only wait when rebinding — avoid stalling every XR frame.
       if (!opt_.clear_only && decoder.is_open()) {

@@ -753,6 +753,38 @@ void VrMenu::apply_pointer(float u, float v, int tex_w, int tex_h) {
   }
 }
 
+VrMenu::Output VrMenu::playback_button() {
+  Output out;
+  if (controls_visible_ && controls_edit_ != ControlsEdit::None) {
+    if (controls_edit_ == ControlsEdit::HzConfirm) {
+      controls_edit_ = ControlsEdit::HzPick;
+      picker_cursor_ = hz_option_index(pick_hz_);
+      bump();
+      return out;
+    }
+    if (controls_edit_ == ControlsEdit::FsrPick && fsr_ != pick_fsr_) {
+      fsr_ = pick_fsr_;
+      out.fsr_changed = true;
+      out.fsr = fsr_;
+    }
+    close_controls_edit();
+    bump();
+    return out;
+  }
+  if (controls_visible_) {
+    controls_visible_ = false;
+    close_controls_edit();
+  } else {
+    visible_ = false;
+    controls_visible_ = true;
+    screen_ = Screen::Player;
+    transport_cursor_ = kPlayPause;
+    close_controls_edit();
+  }
+  bump();
+  return out;
+}
+
 VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
   Output out;
   nav_cooldown_ = std::max(0.f, nav_cooldown_ - dt);
@@ -763,42 +795,11 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
 
   const bool confirm = in.confirm && !prev_confirm_;
   const bool menu_toggle = in.menu_toggle && !prev_menu_toggle_;
+  const bool playback_toggle = in.playback_toggle;
   prev_confirm_ = in.confirm;
   prev_menu_toggle_ = in.menu_toggle;
 
-  // B held (level): short-release = back/toggle; long-hold on controls = rate ×1
-  bool back_short = false;
-  bool back_long_reset = false;
-  if (in.back_held) {
-    if (!back_held_) {
-      back_held_ = true;
-      back_long_fired_ = false;
-      back_held_sec_ = 0.f;
-    } else {
-      back_held_sec_ += dt;
-      if (!back_long_fired_ && controls_visible_ && controls_edit_ == ControlsEdit::None &&
-          back_held_sec_ >= kBackLongPressSec) {
-        back_long_fired_ = true;
-        back_long_reset = true;
-      }
-    }
-  } else if (back_held_) {
-    if (!back_long_fired_) back_short = true;
-    back_held_ = false;
-    back_long_fired_ = false;
-    back_held_sec_ = 0.f;
-  }
-  prev_back_ = in.back_held;
-
-  if (back_long_reset) {
-    rate_ = 1.f;
-    out.rate_changed = true;
-    out.rate = 1.f;
-    bump();
-    return out;
-  }
-
-  // PS button: file menu (works without R1 / grip)
+  // PS button: file menu
   if (menu_toggle) {
     if (visible_) {
       visible_ = false;
@@ -812,43 +813,12 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
     return out;
   }
 
-  // ○ button: playback dialog (works without R1 / grip). Nested edits still use ○ as back.
-  if (back_short) {
-    if (controls_visible_ && controls_edit_ != ControlsEdit::None) {
-      if (controls_edit_ == ControlsEdit::HzConfirm) {
-        controls_edit_ = ControlsEdit::HzPick;
-        picker_cursor_ = hz_option_index(pick_hz_);
-        bump();
-        return out;
-      }
-      if (controls_edit_ == ControlsEdit::FsrPick && fsr_ != pick_fsr_) {
-        fsr_ = pick_fsr_;
-        out.fsr_changed = true;
-        out.fsr = fsr_;
-      }
-      close_controls_edit();
-      bump();
-      return out;
-    }
-    // Show / hide playback controls; close file menu when opening.
-    if (controls_visible_) {
-      controls_visible_ = false;
-      close_controls_edit();
-    } else {
-      visible_ = false;
-      controls_visible_ = true;
-      screen_ = Screen::Player;
-      transport_cursor_ = kPlayPause;
-      close_controls_edit();
-    }
-    bump();
-    return out;
+  // R1 / grip: playback dialog. Nested edits use grip as back.
+  if (playback_toggle) {
+    return playback_button();
   }
 
   if (!visible_ && !controls_visible_) {
-    if (confirm) {
-      out.play_toggle = true;
-    }
     return out;
   }
 
@@ -1109,33 +1079,33 @@ VrMenu::Snapshot VrMenu::snapshot() const {
         s.hint = "Up/Down: vol  Trigger: OK";
         break;
       case ControlsEdit::FsrPick:
-        s.hint = "Up/Down: pick  Trigger: close  ○: undo";
+        s.hint = "Up/Down: pick  Trigger: close  R1: undo";
         break;
       case ControlsEdit::FormatPick:
-        s.hint = "Up/Down: pick  Trigger: OK  ○: cancel";
+        s.hint = "Up/Down: pick  Trigger: OK  R1: cancel";
         break;
       case ControlsEdit::HzPick:
-        s.hint = "Up/Down: Hz  Trigger: OK  ○: cancel";
+        s.hint = "Up/Down: Hz  Trigger: OK  R1: cancel";
         break;
       case ControlsEdit::HzConfirm:
-        s.hint = "Trigger: restart  ○: back";
+        s.hint = "Trigger: restart  R1: back";
         break;
       default:
-        s.hint = "R1+aim: select  Trigger: OK  ○: close  PS: menu";
+        s.hint = "R2+aim: select  Trigger: OK  R1: close  PS: menu";
         break;
     }
   } else if (place_ == Place::Roots) {
     s.title = "Files";
-    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
+    s.hint = "R2+aim: select  Trigger: open  R1: playback  PS: close";
   } else if (place_ == Place::RemovableList) {
     s.title = "USB";
-    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
+    s.hint = "R2+aim: select  Trigger: open  R1: playback  PS: close";
   } else if (place_ == Place::RemovableTree) {
     s.title = cwd_.filename().empty() ? cwd_.string() : cwd_.filename().string();
-    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
+    s.hint = "R2+aim: select  Trigger: open  R1: playback  PS: close";
   } else {
     s.title = (cwd_ == home_) ? "Home" : cwd_.filename().string();
-    s.hint = "R1+aim: select  Trigger: open  ○: playback  PS: close";
+    s.hint = "R2+aim: select  Trigger: open  R1: playback  PS: close";
   }
   s.entries = entries_;
   s.cursor = cursor_;

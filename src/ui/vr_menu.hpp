@@ -14,7 +14,7 @@ namespace vrp {
 /**
  * In-HMD UI:
  *  - Menu (Start/Guide): file browser
- *  - Playback controls (B): transport + volume / FSR / format + scrubber + info
+ *  - Playback controls (R1 / grip): transport + volume / FSR / format + scrubber + info
  */
 class VrMenu {
  public:
@@ -111,6 +111,8 @@ class VrMenu {
     /** Continuous B/back for long-press (not edge). */
     bool back_held = false;
     bool menu_toggle = false;
+    /** R1 / grip edge — show or hide the playback dialog. */
+    bool playback_toggle = false;
     bool nav_up = false;
     bool nav_down = false;
     bool nav_left = false;
@@ -151,6 +153,8 @@ class VrMenu {
   void notify_changed() { bump(); }
 
   Output update(const PadInput& in, float dt);
+  /** R1 / grip: open or close the playback dialog (or back out of a nested edit). */
+  Output playback_button();
   /** Hover / select from controller aim UV (call after update or before confirm). */
   void hover_pointer(float u, float v, int tex_w = 1280, int tex_h = 720) {
     apply_pointer(u, v, tex_w, tex_h);

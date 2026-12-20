@@ -143,13 +143,16 @@ class XrVulkanApp {
     // HMD UI / pad
     float stick_x = 0.f;
     float stick_y = 0.f;
-    bool confirm = false;       // trigger edge — execute / activate
-    bool confirm_held = false;  // trigger level
-    bool back = false;          // ○ / Circle edge — playback dialog
-    bool back_held = false;     // ○ level
+    bool confirm = false;       // trigger click edge — execute / HUD activate
+    bool confirm_held = false;  // trigger click level — transport hold-repeat
+    bool laser_held = false;    // R2 partial/full — laser while held
+    bool back = false;          // unused legacy
+    bool back_held = false;
     bool menu_toggle = false;   // PS / menu — file browser
-    /** Grip / R1 held: laser cursor + aim-to-select are armed only while true. */
-    bool grip_held = false;
+    bool grip_held = false;     // R1 / squeeze level
+    bool grip_pressed = false;  // R1 edge — playback dialog (or cancel edit)
+    bool circle_pressed = false;  // ○ edge — cycle screen distance
+    bool cross_pressed = false;   // ✕ edge — cycle FSR
   };
   InputState poll_actions();
 
@@ -222,7 +225,8 @@ class XrVulkanApp {
   XrAction navigate_action_ = XR_NULL_HANDLE;  // VECTOR2
   XrAction confirm_action_ = XR_NULL_HANDLE;   // trigger/click execute
   XrAction trigger_float_action_ = XR_NULL_HANDLE;  // trigger/value (edge via threshold)
-  XrAction back_action_ = XR_NULL_HANDLE;      // ○ playback dialog
+  XrAction back_action_ = XR_NULL_HANDLE;      // ○ cycle distance
+  XrAction cross_action_ = XR_NULL_HANDLE;     // ✕ cycle FSR
   XrAction menu_toggle_action_ = XR_NULL_HANDLE;  // PS / menu
   XrAction grip_bool_action_ = XR_NULL_HANDLE;    // squeeze/click or touch
   XrAction grip_float_action_ = XR_NULL_HANDLE;   // squeeze/value
@@ -240,6 +244,7 @@ class XrVulkanApp {
   std::chrono::steady_clock::time_point seek_back_next_{};
   std::chrono::steady_clock::time_point seek_fwd_next_{};
   bool trigger_float_was_down_ = false;
+  bool grip_was_down_ = false;
 };
 
 }  // namespace vrp

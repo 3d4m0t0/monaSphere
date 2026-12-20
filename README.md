@@ -81,7 +81,7 @@ At runtime, **Monado** (`monado-service`) and `XR_RUNTIME_JSON` are required.
 - FSR1 アップスケール
 - ハードウェアデコード連携（環境により NVDEC / VA-API 等）
 - NVIDIA 環境での CUDA↔Vulkan NV12 経路（条件を満たす場合）
-- XR メニュー、リセンター、コントローラ / ゲームパッド操作（3DoF aim ポインタ対応）
+- XR メニュー、リセンター、コントローラ / ゲームパッド操作（3DoF aim ポインタ、○ 距離、✕ FSR、R1 再生、スティックシーク）
 - ロケール準備（`tr` / `VRP_TR`、詳細は `translations/README.md`）
 
 ### English
@@ -93,7 +93,7 @@ At runtime, **Monado** (`monado-service`) and `XR_RUNTIME_JSON` are required.
 - FSR1 upscaling
 - Hardware decode (NVDEC, VA-API, and similar, when available)
 - CUDA↔Vulkan NV12 path on NVIDIA when the requirements are met
-- XR menu, recenter, and controller / gamepad input (including 3DoF aim pointer)
+- XR menu, recenter, and controller / gamepad input (3DoF aim pointer, circle distance, cross FSR, grip playback, stick seek)
 - Locale groundwork (`tr` / `VRP_TR`; see `translations/README.md`)
 
 ## 動作環境
