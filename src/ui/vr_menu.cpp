@@ -634,10 +634,103 @@ void VrMenu::go_back() {
 
 void VrMenu::bump() { ++gen_; }
 
+bool VrMenu::seek_bar_contains(int px, int py, int tex_w, int tex_h, int* bar_x, int* bar_w) const {
+  if (!controls_visible_ || controls_edit_ != ControlsEdit::None) return false;
+  const bool has_info = !info_video_codec_.empty() || !info_res_.empty() || !info_audio_codec_.empty();
+  const int info_h = has_info ? 72 : 0;
+  const int panel_h = 156 + info_h;
+  const int top = tex_h - panel_h;
+  const int btn = 48;
+  const int gap = 4;
+  constexpr int kBtns = 6;
+  const int vol_w = 100;
+  const int fmt_w = 112;
+  const int fsr_w = 88;
+  const int hz_w = 80;
+  const int group_gap = 6;
+  const int row_w = btn * kBtns + gap * (kBtns - 1) + group_gap + vol_w + gap + fmt_w + gap + fsr_w +
+                    gap + hz_w;
+  const int pad = 12;
+  const int panel_w = row_w + pad * 2;
+  const int panel_x = std::max(0, (tex_w - panel_w) / 2);
+  const int y = top + 32;
+  const int scrub_y = y + btn + 14;
+  const int time_w = 110;
+  const int x0 = panel_x + pad;
+  const int w = panel_w - pad * 2 - time_w - 8;
+  if (bar_x) *bar_x = x0;
+  if (bar_w) *bar_w = w;
+  // Drawn bar is 10 px; accept a taller band so the laser can catch it.
+  return px >= x0 && px < x0 + w && py >= scrub_y - 10 && py < scrub_y + 20;
+}
+
+double VrMenu::seek_bar_time(int px, int bar_x, int bar_w) const {
+  if (duration_sec_ <= 0 || bar_w <= 0) return 0;
+  const float t = std::clamp(static_cast<float>(px - bar_x) / static_cast<float>(bar_w), 0.f, 1.f);
+  return static_cast<double>(t) * duration_sec_;
+}
+
+VrMenu::Output VrMenu::tick_seek_bar(bool r2_held, float stick_x, float dt) {
+  Output out;
+  if (!controls_visible_ || controls_edit_ != ControlsEdit::None || duration_sec_ <= 0) {
+    if (bar_scrubbing_ && !r2_held) {
+      out.seek_commit = true;
+      out.seek_sec = bar_scrub_sec_;
+      bar_scrubbing_ = false;
+      bump();
+    } else if (!r2_held) {
+      bar_scrubbing_ = false;
+    }
+    return out;
+  }
+
+  int bar_x = 0, bar_w = 0;
+  const bool on_bar = seek_bar_contains(pointer_px_, pointer_py_, pointer_tex_w_, pointer_tex_h_,
+                                        &bar_x, &bar_w);
+  seek_bar_hover_ = on_bar;
+
+  if (r2_held && (on_bar || bar_scrubbing_)) {
+    if (!bar_scrubbing_) {
+      bar_scrubbing_ = true;
+      bar_scrub_sec_ = on_bar ? seek_bar_time(pointer_px_, bar_x, bar_w) : position_sec_;
+      out.seek_scrubbing = true;
+      out.seek_sec = bar_scrub_sec_;
+      bump();
+    } else {
+      const double before = bar_scrub_sec_;
+      if (std::fabs(stick_x) > 0.25f) {
+        const double span = std::max(30.0, duration_sec_ * 0.25);
+        bar_scrub_sec_ += static_cast<double>(stick_x) * span * static_cast<double>(dt);
+      } else if (on_bar) {
+        bar_scrub_sec_ = seek_bar_time(pointer_px_, bar_x, bar_w);
+      }
+      bar_scrub_sec_ = std::clamp(bar_scrub_sec_, 0.0, duration_sec_);
+      out.seek_scrubbing = true;
+      out.seek_sec = bar_scrub_sec_;
+      if (std::fabs(bar_scrub_sec_ - before) > 0.01) bump();
+    }
+    return out;
+  }
+
+  if (bar_scrubbing_ && !r2_held) {
+    out.seek_commit = true;
+    out.seek_sec = bar_scrub_sec_;
+    bar_scrubbing_ = false;
+    bump();
+  }
+  if (!r2_held) seek_bar_hover_ = false;
+  return out;
+}
+
 void VrMenu::apply_pointer(float u, float v, int tex_w, int tex_h) {
   if (tex_w <= 0 || tex_h <= 0) return;
   const int px = static_cast<int>(std::clamp(u, 0.f, 1.f) * static_cast<float>(tex_w));
   const int py = static_cast<int>(std::clamp(v, 0.f, 1.f) * static_cast<float>(tex_h));
+  pointer_px_ = px;
+  pointer_py_ = py;
+  pointer_tex_w_ = tex_w;
+  pointer_tex_h_ = tex_h;
+  seek_bar_hover_ = seek_bar_contains(px, py, tex_w, tex_h, nullptr, nullptr);
 
   if (controls_visible_) {
     // Match paint_playback_controls geometry.
@@ -653,7 +746,8 @@ void VrMenu::apply_pointer(float u, float v, int tex_w, int tex_h) {
     const int fsr_w = 88;
     const int hz_w = 80;
     const int group_gap = 6;
-    const int row_w = btn * kBtns + gap * (kBtns - 1) + group_gap + vol_w + gap + fmt_w + gap + hz_w;
+    const int row_w = btn * kBtns + gap * (kBtns - 1) + group_gap + vol_w + gap + fmt_w + gap +
+                      fsr_w + gap + hz_w;
     const int pad = 12;
     const int panel_w = row_w + pad * 2;
     const int panel_x = std::max(0, (tex_w - panel_w) / 2);
@@ -787,6 +881,7 @@ VrMenu::Output VrMenu::playback_button() {
 
 VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
   Output out;
+  deferred_active_ = false;
   nav_cooldown_ = std::max(0.f, nav_cooldown_ - dt);
 
   if (in.pointer_hit && (visible_ || controls_visible_)) {
@@ -882,15 +977,62 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
 
   if (in.nav_up || in.stick_y > 0.55f) nav(-1, 0);
   if (in.nav_down || in.stick_y < -0.55f) nav(1, 0);
-  if (in.nav_left || in.stick_x < -0.55f) nav(0, -1);
-  if (in.nav_right || in.stick_x > 0.55f) nav(0, 1);
+  if (!bar_scrubbing_) {
+    if (in.nav_left || in.stick_x < -0.55f) nav(0, -1);
+    if (in.nav_right || in.stick_x > 0.55f) nav(0, 1);
+  }
+
+  if (in.defer_confirm) {
+    deferred_active_ = true;
+    deferred_confirm_ = confirm;
+    deferred_confirm_held_ = in.confirm_held;
+    deferred_nav_up_ = in.nav_up;
+    deferred_nav_down_ = in.nav_down;
+    deferred_stick_y_ = in.stick_y;
+    return out;
+  }
+  const Output confirmed = apply_confirm(confirm, in.confirm_held, in.nav_up, in.nav_down, in.stick_y);
+  out.open_video = confirmed.open_video;
+  out.video_path = confirmed.video_path;
+  out.apply_format = confirmed.apply_format;
+  out.projection = confirmed.projection;
+  out.stereo = confirmed.stereo;
+  out.play_toggle = confirmed.play_toggle;
+  out.stop = confirmed.stop;
+  out.seek_back = confirmed.seek_back;
+  out.seek_forward = confirmed.seek_forward;
+  out.seek_start = confirmed.seek_start;
+  out.seek_scrubbing = confirmed.seek_scrubbing;
+  out.rate_changed = confirmed.rate_changed;
+  out.rate = confirmed.rate;
+  out.refresh_hz_restart = confirmed.refresh_hz_restart;
+  out.preferred_hz = confirmed.preferred_hz;
+  return out;
+}
+
+VrMenu::Output VrMenu::take_deferred_confirm() {
+  if (!deferred_active_) return {};
+  deferred_active_ = false;
+  return apply_confirm(deferred_confirm_, deferred_confirm_held_, deferred_nav_up_, deferred_nav_down_,
+                       deferred_stick_y_);
+}
+
+VrMenu::Output VrMenu::apply_confirm(bool confirm, bool confirm_held, bool nav_up, bool nav_down,
+                                     float stick_y) {
+  Output out;
+  if (!visible_ && !controls_visible_) return out;
 
   if (controls_visible_ && (screen_ == Screen::Player || !visible_)) {
     screen_ = Screen::Player;
 
-    // Up+A / Down+A: step playback rate (do not also seek / activate transport).
-    const bool stick_up = in.nav_up || in.stick_y > 0.55f;
-    const bool stick_down = in.nav_down || in.stick_y < -0.55f;
+    if (seek_bar_hover_ || bar_scrubbing_) {
+      confirm_seek_held_ = false;
+      confirm_seek_repeating_ = false;
+      return out;
+    }
+
+    const bool stick_up = nav_up || stick_y > 0.55f;
+    const bool stick_down = nav_down || stick_y < -0.55f;
     const bool rate_chord = stick_up != stick_down;
 
     // [<] / [>] with A held: same key-repeat seek as LB / RB (disabled while rate chord).
@@ -900,7 +1042,7 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
       constexpr auto kInterval = std::chrono::milliseconds(120);
       const auto now = std::chrono::steady_clock::now();
       bool fire = false;
-      if (!in.confirm_held) {
+      if (!confirm_held) {
         confirm_seek_held_ = false;
         confirm_seek_repeating_ = false;
       } else if (!confirm_seek_held_) {
@@ -932,7 +1074,6 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
         return out;
       }
       if (controls_edit_ == ControlsEdit::FsrPick) {
-        // Selection already applied on cursor move — A only closes the picker.
         close_controls_edit();
         bump();
         return out;
@@ -995,7 +1136,6 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
         }
         case kSeekBack:
         case kSeekForward:
-          // Handled by confirm_held key-repeat above (same as L/R).
           break;
         case kPlayPause:
           out.play_toggle = true;
@@ -1038,29 +1178,26 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
     return out;
   }
 
-  if (!visible_) return out;
+  if (!visible_ || !confirm) return out;
 
-  if (confirm) {
-    if (screen_ == Screen::Browser) {
-      if (!entries_.empty() && cursor_ >= 0 && cursor_ < static_cast<int>(entries_.size())) {
-        const Entry& e = entries_[static_cast<size_t>(cursor_)];
-        if (e.is_video) {
-          out.open_video = true;
-          out.video_path = e.path.string();
-          visible_ = false;
-          bump();
-        } else {
-          activate();
-        }
+  if (screen_ == Screen::Browser) {
+    if (!entries_.empty() && cursor_ >= 0 && cursor_ < static_cast<int>(entries_.size())) {
+      const Entry& e = entries_[static_cast<size_t>(cursor_)];
+      if (e.is_video) {
+        out.open_video = true;
+        out.video_path = e.path.string();
+        visible_ = false;
+        bump();
+      } else {
+        activate();
       }
-    } else if (screen_ == Screen::Format) {
-      activate();
-      out.apply_format = true;
-      out.projection = projection_;
-      out.stereo = stereo_;
     }
+  } else if (screen_ == Screen::Format) {
+    activate();
+    out.apply_format = true;
+    out.projection = projection_;
+    out.stereo = stereo_;
   }
-
   return out;
 }
 
@@ -1091,7 +1228,8 @@ VrMenu::Snapshot VrMenu::snapshot() const {
         s.hint = "Trigger: restart  R1: back";
         break;
       default:
-        s.hint = "R2+aim: select  Trigger: OK  R1: close  PS: menu";
+        s.hint = bar_scrubbing_ ? "R2 hold: scrub  Left/Right: seek  Release: play"
+                                : "R2+aim: select  Trigger: OK  R1: close  PS: menu";
         break;
     }
   } else if (place_ == Place::Roots) {
@@ -1116,7 +1254,7 @@ VrMenu::Snapshot VrMenu::snapshot() const {
   s.transport_cursor = transport_cursor_;
   s.picker_cursor = picker_cursor_;
   s.playing = playing_;
-  s.position_sec = position_sec_;
+  s.position_sec = bar_scrubbing_ ? bar_scrub_sec_ : position_sec_;
   s.duration_sec = duration_sec_;
   s.media_name = media_name_;
   s.info_video_codec = info_video_codec_;

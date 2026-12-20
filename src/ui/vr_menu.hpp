@@ -92,6 +92,8 @@ class VrMenu {
     bool seek_forward = false;
     bool seek_start = false;  // [|<] cue to 0
     bool seek_scrubbing = false;  // A hold-repeat on [<]/[>]
+    bool seek_commit = false;     // seek-bar scrub released: land and play
+    double seek_sec = 0;
     float volume_delta = 0.f;
     bool rate_changed = false;
     float rate = 1.f;
@@ -123,6 +125,8 @@ class VrMenu {
     float pointer_v = 0.f;
     int pointer_tex_w = 1280;
     int pointer_tex_h = 720;
+    /** XR: apply confirm after this frame's laser hover, so the seek bar can claim R2. */
+    bool defer_confirm = false;
   };
 
   void init(const std::filesystem::path& start_dir);
@@ -153,12 +157,21 @@ class VrMenu {
   void notify_changed() { bump(); }
 
   Output update(const PadInput& in, float dt);
+  /** Apply a confirm that update() deferred until after laser hover. */
+  Output take_deferred_confirm();
   /** R1 / grip: open or close the playback dialog (or back out of a nested edit). */
   Output playback_button();
   /** Hover / select from controller aim UV (call after update or before confirm). */
   void hover_pointer(float u, float v, int tex_w = 1280, int tex_h = 720) {
     apply_pointer(u, v, tex_w, tex_h);
   }
+  /**
+   * Playback-dialog seek bar. Call after hover_pointer.
+   * R2 held on the bar starts at the aimed time; while held, aim or stick
+   * left/right continues; release lands and requests playback.
+   */
+  Output tick_seek_bar(bool r2_held, float stick_x, float dt);
+  bool seek_bar_scrubbing() const { return bar_scrubbing_; }
 
   bool visible() const { return visible_; }
   bool controls_visible() const { return controls_visible_; }
@@ -205,6 +218,8 @@ class VrMenu {
   void close_controls_edit();
   /** Move cursor / transport focus from HUD UV (matches hud_paint layout). */
   void apply_pointer(float u, float v, int tex_w, int tex_h);
+  bool seek_bar_contains(int px, int py, int tex_w, int tex_h, int* bar_x, int* bar_w) const;
+  double seek_bar_time(int px, int bar_x, int bar_w) const;
   static bool is_video_ext(const std::filesystem::path& p);
 
   bool visible_ = true;
@@ -272,6 +287,22 @@ class VrMenu {
   bool confirm_seek_held_ = false;
   bool confirm_seek_repeating_ = false;
   std::chrono::steady_clock::time_point confirm_seek_next_{};
+
+  bool seek_bar_hover_ = false;
+  bool bar_scrubbing_ = false;
+  double bar_scrub_sec_ = 0;
+  int pointer_px_ = 0;
+  int pointer_py_ = 0;
+  int pointer_tex_w_ = 1280;
+  int pointer_tex_h_ = 720;
+
+  bool deferred_confirm_ = false;
+  bool deferred_confirm_held_ = false;
+  bool deferred_nav_up_ = false;
+  bool deferred_nav_down_ = false;
+  float deferred_stick_y_ = 0.f;
+  Output apply_confirm(bool confirm, bool confirm_held, bool nav_up, bool nav_down, float stick_y);
+  bool deferred_active_ = false;
 };
 
 }  // namespace vrp

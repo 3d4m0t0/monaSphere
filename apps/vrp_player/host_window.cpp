@@ -2363,6 +2363,9 @@ void HostWindow::xrThreadMain() {
       // HUD already open: grip closes / backs out immediately. Closed HUD is decided after aim
       // so a VR grab (R2 + grip on the screen) does not also open playback.
       pad.playback_toggle = input.grip_pressed && (use_gamepad || hud_before);
+      // XR confirm waits until the laser has hovered this frame, so R2 on the seek bar
+      // starts a scrub instead of pressing the focused transport button.
+      pad.defer_confirm = !use_gamepad;
       // Pointer UV is filled after begin_frame (needs predicted time + head pose).
       const bool menu_was = menu.visible();
       const bool controls_was = menu.controls_visible();
@@ -2382,7 +2385,7 @@ void HostWindow::xrThreadMain() {
       } else {
         stick_back_held = stick_fwd_held = stick_back_rep = stick_fwd_rep = false;
       }
-      decoder.set_seek_scrubbing(input.seek_scrubbing);
+      decoder.set_seek_scrubbing(input.seek_scrubbing || menu.seek_bar_scrubbing());
       if (menu_out.seek_scrubbing) decoder.set_seek_scrubbing(true);
       if (menu.visible() != menu_was || menu.controls_visible() != controls_was) requestHudPaint();
       if (menu_out.open_video) {
@@ -2647,6 +2650,97 @@ void HostWindow::xrThreadMain() {
           if (menu.snapshot().gen != gen0) requestHudPaint();
         }
 
+        if (!use_gamepad) {
+          const auto late = menu.take_deferred_confirm();
+          if (late.open_video) {
+            if (!open_media(late.video_path)) {
+              QMetaObject::invokeMethod(
+                  this, [this] { appendLog(tr("HMD: cannot open video")); }, Qt::QueuedConnection);
+            } else {
+              decoder.play();
+            }
+            requestHudPaint();
+          } else if (late.play_toggle) {
+            if (decoder.is_playing() || decoder.is_priming()) {
+              decoder.pause();
+              audio.pause();
+            } else {
+              if (audio.is_open()) audio.seek_to(decoder.position());
+              decoder.play();
+            }
+          }
+          if (late.apply_format) {
+            opt_.projection = late.projection;
+            opt_.stereo = late.stereo;
+            scene.set_projection(opt_.projection, opt_.stereo, opt_.flat_fov_deg, opt_.screen_distance);
+            menu.set_format(opt_.projection, opt_.stereo);
+            requestHudPaint();
+          }
+          if (late.stop) {
+            decoder.pause();
+            decoder.seek_to(0.0);
+            if (audio.is_open()) audio.stop();
+          }
+          if (late.rate_changed) {
+            decoder.set_rate(late.rate);
+            audio.set_rate(late.rate);
+            menu.set_rate(late.rate);
+            if (audio.is_open()) {
+              const bool keep = decoder.is_playing() || decoder.is_priming();
+              audio.seek_to(decoder.position());
+              if (keep) audio.play();
+            }
+            requestHudPaint();
+          }
+          if (late.refresh_hz_restart) {
+            preferred_hz_ = late.preferred_hz;
+            menu.set_preferred_hz(preferred_hz_);
+            const int want = preferred_hz_;
+            QMetaObject::invokeMethod(
+                this,
+                [this, want] {
+                  preferred_hz_ = want;
+                  rebuildHzMenu();
+                  applyPreferredRefreshRate(/*from_ui=*/true, /*force_monado_restart=*/true);
+                },
+                Qt::QueuedConnection);
+            requestHudPaint();
+          }
+          if (late.seek_back) {
+            decoder.seek_relative(-10.0);
+            if (audio.is_open()) audio.begin_seek_prefill(decoder.position());
+          }
+          if (late.seek_forward) {
+            decoder.seek_relative(10.0);
+            if (audio.is_open()) audio.begin_seek_prefill(decoder.position());
+          }
+          if (late.seek_start) {
+            decoder.seek_to(0.0);
+            if (audio.is_open()) audio.begin_seek_prefill(decoder.position());
+          }
+          if (late.seek_scrubbing) decoder.set_seek_scrubbing(true);
+        }
+
+        const auto scrub = menu.tick_seek_bar(!use_gamepad && input.laser_held, input.stick_x,
+                                             static_cast<float>(dt));
+        if (scrub.seek_scrubbing && decoder.is_open()) {
+          decoder.set_seek_scrubbing(true);
+          if (std::fabs(decoder.position() - scrub.seek_sec) > 0.04) {
+            decoder.seek_to(scrub.seek_sec);
+            if (audio.is_open()) audio.begin_seek_prefill(decoder.position());
+          }
+          requestHudPaint();
+        }
+        if (scrub.seek_commit && decoder.is_open()) {
+          decoder.seek_to(scrub.seek_sec);
+          if (audio.is_open()) audio.begin_seek_prefill(decoder.position());
+          decoder.set_seek_scrubbing(false);
+          // Release lands and starts playback, including when the video was paused.
+          if (audio.is_open()) audio.seek_to(scrub.seek_sec);
+          decoder.play();
+          requestHudPaint();
+        }
+
         if (grabbing) {
           if (!input.grip_held || !aim.active) {
             grabbing = false;
@@ -2681,6 +2775,27 @@ void HostWindow::xrThreadMain() {
         if ((input.laser_held || grabbing) && (hud_on || vr_video)) scene.set_controller_aim(aim);
       } else if (!use_gamepad) {
         if (grabbing && !input.grip_held) grabbing = false;
+        // Laser released: commit an in-progress seek-bar scrub and apply any deferred confirm
+        // that did not get a hover this frame.
+        const auto late = menu.take_deferred_confirm();
+        if (late.play_toggle) {
+          if (decoder.is_playing() || decoder.is_priming()) {
+            decoder.pause();
+            audio.pause();
+          } else {
+            if (audio.is_open()) audio.seek_to(decoder.position());
+            decoder.play();
+          }
+        }
+        const auto scrub = menu.tick_seek_bar(false, input.stick_x, static_cast<float>(dt));
+        if (scrub.seek_commit && decoder.is_open()) {
+          decoder.seek_to(scrub.seek_sec);
+          if (audio.is_open()) audio.begin_seek_prefill(decoder.position());
+          decoder.set_seek_scrubbing(false);
+          if (audio.is_open()) audio.seek_to(scrub.seek_sec);
+          decoder.play();
+          requestHudPaint();
+        }
       }
 
       // Gamepad has no laser; grip still opens the playback dialog (handled above via pad).
