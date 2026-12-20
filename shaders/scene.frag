@@ -19,6 +19,8 @@ layout(push_constant) uniform Push {
   float cursorU;
   float cursorV;
   float cursorAspect;  // content width/height for circular mark in UV
+  // 4 = solid tint (controller laser / cursor)
+  vec4 tint;
 } pc;
 
 vec3 yuv_to_rgb_limited(float y, float u, float v) {
@@ -74,6 +76,11 @@ vec3 srgb_to_linear(vec3 c) {
 }
 
 void main() {
+  if (pc.nv12 == 4) {
+    outColor = pc.tint;
+    return;
+  }
+
   vec2 uv = vUV;
   if (pc.project != 0) {
     // Match the video sphere: +X right, +Y up, u=0.5 looks down -Z.

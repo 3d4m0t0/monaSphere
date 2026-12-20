@@ -152,6 +152,7 @@ At runtime, **Monado** (`monado-service`) and `XR_RUNTIME_JSON` are required.
 - NVIDIA default: CUDA↔Vulkan NV12. Optional FFmpeg **Vulkan Video zero-copy** (`vulkan_video=1` in `monasphere.conf` — sample AVVkFrame straight to the HMD / FSR; AV1 requires Qt 6.12.0+ and FFmpeg `libavcodec` 61+)
 - 4:2:0 chroma upsampled with Catmull-Rom (sharper color edges than a single bilinear sample)
 - XR menu, recenter, and controller / gamepad input
+- 3DoF / 6DoF VR controllers (default Pad: Auto). PSVR2 Sense: R2 laser and confirm, R1 playback or grab, ○ close or distance, ✕ FSR, stick seek, R3 recenter, PS menu
 - Audio track selection
 - OpenAL Soft HRTF (world-locked speakers + head tracking); shared 2ch→4.0 upmix (`surround_gain`) and loudness match (`audio_normalize`, default on) for file / Live / [Apps] (see [`data/README_live.md`](data/README_live.md))
 - VOD viewing via Live web browser, and desktop apps (ScreenCast + Virtual MONITOR)

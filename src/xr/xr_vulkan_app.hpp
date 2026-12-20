@@ -6,6 +6,7 @@
 
 #include "common.hpp"
 #include "options.hpp"
+#include "xr/controller_aim.hpp"
 #include "video/ffmpeg_vulkan_device.hpp"
 #include "video/vulkan_video_probe.hpp"
 
@@ -217,8 +218,18 @@ class XrVulkanApp {
     /** Left / right trigger held (L2 / R2). */
     bool l2_held = false;
     bool r2_held = false;
+    /** OpenXR controller profile is active on either hand. */
+    bool vr_controller = false;
+    bool laser_held = false;
+    bool grip_held = false;
+    bool grip_pressed = false;
+    bool circle_pressed = false;
+    bool cross_pressed = false;
   };
   InputState poll_actions();
+  /** Aim pose in app space. 3DoF controllers get a head-relative arm position. */
+  ControllerAimState locate_controller_aim(XrTime display_time, const XrSpaceLocation& head,
+                                           const HudPlaneLayout* hud);
 
  private:
   void create_instance();
@@ -306,9 +317,24 @@ class XrVulkanApp {
   XrAction view_reset_action_ = XR_NULL_HANDLE;
   XrAction l2_action_ = XR_NULL_HANDLE;
   XrAction r2_action_ = XR_NULL_HANDLE;
+  XrAction trigger_float_action_ = XR_NULL_HANDLE;
+  XrAction cross_action_ = XR_NULL_HANDLE;
+  XrAction grip_bool_action_ = XR_NULL_HANDLE;
+  XrAction grip_float_action_ = XR_NULL_HANDLE;
+  XrAction aim_pose_action_ = XR_NULL_HANDLE;
+  XrSpace aim_space_left_ = XR_NULL_HANDLE;
+  XrSpace aim_space_right_ = XR_NULL_HANDLE;
+  XrPath hand_left_path_ = XR_NULL_PATH;
+  XrPath hand_right_path_ = XR_NULL_PATH;
+  XrPath head_path_ = XR_NULL_PATH;
+  bool psvr2_interaction_ = false;
   bool actions_ready_ = false;
-  ControllerProfile controller_profile_ = ControllerProfile::Gamepad;
+  std::string logged_controller_profile_;
+  ControllerProfile controller_profile_ = ControllerProfile::Auto;
   ControllerHand controller_hand_ = ControllerHand::Right;
+  ControllerHand active_hand() const;
+  bool hand_profile_active(const char* top_level) const;
+  std::string active_controller_profile() const;
 
   // LB/RB-equivalent seek: keyboard-style hold repeat
   bool seek_back_held_ = false;
@@ -322,6 +348,8 @@ class XrVulkanApp {
   bool menu_btn_down_ = false;
   bool menu_long_fired_ = false;
   std::chrono::steady_clock::time_point menu_down_at_{};
+  bool trigger_float_was_down_ = false;
+  bool grip_was_down_ = false;
 };
 
 }  // namespace vrp

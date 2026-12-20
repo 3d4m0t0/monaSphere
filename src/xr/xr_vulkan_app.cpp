@@ -404,13 +404,19 @@ void XrVulkanApp::shutdown_device() {
   const XrSpace app_space = app_space_;
   const XrSpace local_space = local_space_;
   const XrSpace view_space = view_space_;
+  const XrSpace aim_left = aim_space_left_;
+  const XrSpace aim_right = aim_space_right_;
   app_space_ = XR_NULL_HANDLE;
   local_space_ = XR_NULL_HANDLE;
   view_space_ = XR_NULL_HANDLE;
-  if (!run_timed("xrDestroySpace", 1000, [app_space, local_space, view_space] {
+  aim_space_left_ = XR_NULL_HANDLE;
+  aim_space_right_ = XR_NULL_HANDLE;
+  if (!run_timed("xrDestroySpace", 1000, [app_space, local_space, view_space, aim_left, aim_right] {
         if (app_space) xrDestroySpace(app_space);
         if (local_space) xrDestroySpace(local_space);
         if (view_space) xrDestroySpace(view_space);
+        if (aim_left) xrDestroySpace(aim_left);
+        if (aim_right) xrDestroySpace(aim_right);
       })) {
     abandon("xrDestroySpace timeout");
     return;
@@ -816,6 +822,12 @@ void XrVulkanApp::create_instance(std::atomic<bool>* cancel,
   if (refresh_rate_ext_) {
     enabled.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
     VRP_LOG("OpenXR extension: %s", XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+  }
+  constexpr const char* kPsvr2Interaction = "XR_MNDX_psvr2_interaction";
+  if (has_extension(exts, kPsvr2Interaction)) {
+    enabled.push_back(kPsvr2Interaction);
+    psvr2_interaction_ = true;
+    VRP_LOG("OpenXR extension: %s", kPsvr2Interaction);
   }
 
   XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -1478,9 +1490,6 @@ void XrVulkanApp::set_controller_prefs(ControllerProfile profile, ControllerHand
 }
 
 void XrVulkanApp::create_actions() {
-  // TODO: VR controllers should drive the playback controls by aiming with the
-  // controller pose (position and orientation). Bindings here are buttons and
-  // the stick only.
   XrActionSetCreateInfo asci{XR_TYPE_ACTION_SET_CREATE_INFO};
   std::strncpy(asci.actionSetName, "vrp", XR_MAX_ACTION_SET_NAME_SIZE - 1);
   std::strncpy(asci.localizedActionSetName, "VRP", XR_MAX_LOCALIZED_ACTION_SET_NAME_SIZE - 1);
@@ -1489,151 +1498,250 @@ void XrVulkanApp::create_actions() {
     return;
   }
 
-  auto make_bool = [&](const char* name, const char* localized, XrAction* out) {
-    XrActionCreateInfo aci{XR_TYPE_ACTION_CREATE_INFO};
-    aci.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
-    std::strncpy(aci.actionName, name, XR_MAX_ACTION_NAME_SIZE - 1);
-    std::strncpy(aci.localizedActionName, localized, XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
-    check_xr(xrCreateAction(action_set_, &aci, out), name);
-  };
-  auto make_vec2 = [&](const char* name, const char* localized, XrAction* out) {
-    XrActionCreateInfo aci{XR_TYPE_ACTION_CREATE_INFO};
-    aci.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
-    std::strncpy(aci.actionName, name, XR_MAX_ACTION_NAME_SIZE - 1);
-    std::strncpy(aci.localizedActionName, localized, XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
-    check_xr(xrCreateAction(action_set_, &aci, out), name);
-  };
-  make_bool("play_toggle", "Play Toggle", &play_action_);
-  make_bool("seek_back", "Seek Back", &seek_back_action_);
-  make_bool("seek_forward", "Seek Forward", &seek_fwd_action_);
-  make_bool("recenter", "Recenter", &recenter_action_);
-  make_vec2("navigate", "Navigate", &navigate_action_);
-  make_vec2("look", "Look", &look_action_);
-  make_bool("confirm", "Confirm", &confirm_action_);
-  make_bool("back", "Back", &back_action_);
-  make_bool("menu_toggle", "Menu Toggle", &menu_toggle_action_);
-  make_bool("flat_scale", "Flat Scale", &flat_scale_action_);
-  make_bool("view_reset", "Reset View", &view_reset_action_);
-  make_bool("rate_slower", "Slower", &l2_action_);
-  make_bool("rate_faster", "Faster", &r2_action_);
-
-  auto suggest = [&](const char* profile_path, const std::vector<XrActionSuggestedBinding>& binds) {
-    XrPath profile = XR_NULL_PATH;
-    if (XR_FAILED(xrStringToPath(instance_, profile_path, &profile))) return;
-    XrInteractionProfileSuggestedBinding sug{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-    sug.interactionProfile = profile;
-    sug.suggestedBindings = binds.data();
-    sug.countSuggestedBindings = static_cast<uint32_t>(binds.size());
-    if (XR_SUCCEEDED(xrSuggestInteractionProfileBindings(instance_, &sug))) {
-      VRP_LOG("Suggested bindings: %s", profile_path);
-    } else {
-      VRP_LOG("Binding suggest failed (ignored): %s", profile_path);
-    }
-  };
-
+  // Actions are created for both hands, then queried per hand. A query that
+  // names a hand the action was not created with returns XR_ERROR_PATH_UNSUPPORTED.
   auto path = [&](const char* s) {
     XrPath p = XR_NULL_PATH;
     xrStringToPath(instance_, s, &p);
     return p;
   };
+  hand_left_path_ = path("/user/hand/left");
+  hand_right_path_ = path("/user/hand/right");
+  head_path_ = path("/user/head");
+  if (hand_left_path_ == XR_NULL_PATH || hand_right_path_ == XR_NULL_PATH) {
+    VRP_LOG("Hand paths unavailable; controller input disabled");
+    return;
+  }
+  const XrPath hand_subs[2] = {hand_left_path_, hand_right_path_};
+  const XrPath hand_and_head_subs[3] = {hand_left_path_, hand_right_path_, head_path_};
 
-  const bool left = controller_hand_ == ControllerHand::Left;
-  const char* primary = left ? "left" : "right";
-  const char* secondary = left ? "right" : "left";
-  // Right-stick look. When the right stick is already navigate, the gamepad stick still turns the view.
-  const bool look_on_right = left;
+  auto make_action = [&](XrActionType type, const char* name, const char* localized, XrAction* out,
+                         bool include_head) {
+    XrActionCreateInfo aci{XR_TYPE_ACTION_CREATE_INFO};
+    aci.actionType = type;
+    std::strncpy(aci.actionName, name, XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(aci.localizedActionName, localized, XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (include_head && head_path_ != XR_NULL_PATH) {
+      aci.countSubactionPaths = 3;
+      aci.subactionPaths = hand_and_head_subs;
+    } else {
+      aci.countSubactionPaths = 2;
+      aci.subactionPaths = hand_subs;
+    }
+    check_xr(xrCreateAction(action_set_, &aci, out), name);
+  };
+  auto make_bool = [&](const char* name, const char* localized, XrAction* out, bool include_head = false) {
+    make_action(XR_ACTION_TYPE_BOOLEAN_INPUT, name, localized, out, include_head);
+  };
+  auto make_vec2 = [&](const char* name, const char* localized, XrAction* out) {
+    make_action(XR_ACTION_TYPE_VECTOR2F_INPUT, name, localized, out, false);
+  };
+  auto make_float = [&](const char* name, const char* localized, XrAction* out) {
+    make_action(XR_ACTION_TYPE_FLOAT_INPUT, name, localized, out, false);
+  };
+  auto make_pose = [&](const char* name, const char* localized, XrAction* out) {
+    make_action(XR_ACTION_TYPE_POSE_INPUT, name, localized, out, false);
+  };
+
+  make_bool("play_toggle", "Play Toggle", &play_action_);
+  make_bool("seek_back", "Seek Back", &seek_back_action_);
+  make_bool("seek_forward", "Seek Forward", &seek_fwd_action_);
+  make_bool("recenter", "Recenter", &recenter_action_, true);
+  make_vec2("navigate", "Navigate", &navigate_action_);
+  make_vec2("look", "Look", &look_action_);
+  make_bool("confirm", "Confirm", &confirm_action_);
+  make_bool("back", "Circle", &back_action_);
+  make_bool("menu_toggle", "Menu Toggle", &menu_toggle_action_);
+  make_bool("flat_scale", "Flat Scale", &flat_scale_action_);
+  make_bool("view_reset", "Reset View", &view_reset_action_);
+  make_bool("rate_slower", "Slower", &l2_action_);
+  make_bool("rate_faster", "Faster", &r2_action_);
+  make_float("trigger_value", "Trigger Value", &trigger_float_action_);
+  make_bool("cross", "Cross FSR", &cross_action_);
+  make_bool("grip_click", "Grip Click", &grip_bool_action_);
+  make_float("grip_value", "Grip Value", &grip_float_action_);
+  make_pose("aim_pose", "Aim Pose", &aim_pose_action_);
+
+  auto suggest_raw = [&](XrPath profile, const std::vector<XrActionSuggestedBinding>& binds) -> XrResult {
+    if (profile == XR_NULL_PATH || binds.empty()) return XR_ERROR_PATH_UNSUPPORTED;
+    XrInteractionProfileSuggestedBinding sug{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+    sug.interactionProfile = profile;
+    sug.suggestedBindings = binds.data();
+    sug.countSuggestedBindings = static_cast<uint32_t>(binds.size());
+    return xrSuggestInteractionProfileBindings(instance_, &sug);
+  };
+
+  // One unsupported path rejects the whole profile. Keep the paths the runtime accepts.
+  auto suggest = [&](const char* profile_path, const std::vector<XrActionSuggestedBinding>& binds) {
+    XrPath profile = XR_NULL_PATH;
+    if (XR_FAILED(xrStringToPath(instance_, profile_path, &profile))) {
+      VRP_LOG("Binding profile unavailable: %s", profile_path);
+      return;
+    }
+    const XrResult all = suggest_raw(profile, binds);
+    if (XR_SUCCEEDED(all)) {
+      VRP_LOG("Suggested bindings: %s (%u)", profile_path, static_cast<unsigned>(binds.size()));
+      return;
+    }
+    std::vector<XrActionSuggestedBinding> kept;
+    kept.reserve(binds.size());
+    for (const auto& bind : binds) {
+      if (bind.binding == XR_NULL_PATH) continue;
+      if (XR_SUCCEEDED(suggest_raw(profile, {bind}))) kept.push_back(bind);
+    }
+    if (kept.empty()) {
+      VRP_LOG("Binding suggest failed: %s (%d)", profile_path, static_cast<int>(all));
+      return;
+    }
+    const XrResult partial = suggest_raw(profile, kept);
+    VRP_LOG("Suggested bindings: %s (%u/%u kept after %d, result %d)", profile_path,
+            static_cast<unsigned>(kept.size()), static_cast<unsigned>(binds.size()),
+            static_cast<int>(all), static_cast<int>(partial));
+  };
+
   auto hand_path = [&](const char* hand, const char* suffix) {
     char buf[128];
     std::snprintf(buf, sizeof(buf), "/user/hand/%s/input/%s", hand, suffix);
     return path(buf);
   };
-  auto add_look = [&](std::vector<XrActionSuggestedBinding> binds, const char* component) {
-    if (look_on_right) binds.push_back({look_action_, hand_path("right", component)});
-    return binds;
+  auto both = [&](XrAction action, const char* suffix, std::vector<XrActionSuggestedBinding>& binds) {
+    binds.push_back({action, hand_path("left", suffix)});
+    binds.push_back({action, hand_path("right", suffix)});
   };
 
   const auto want = [&](ControllerProfile p) {
-    if (controller_profile_ == ControllerProfile::Gamepad) return false;  // XR pads off
+    if (controller_profile_ == ControllerProfile::Gamepad) return false;
     return controller_profile_ == ControllerProfile::Auto || controller_profile_ == p;
   };
 
-  // Khronos simple
+  const bool left_primary = controller_hand_ == ControllerHand::Left;
+  const char* look_hand = left_primary ? "right" : "left";
+
+  // PSVR2 Sense roles. Other profiles map the same roles onto the buttons they have.
+  //   R2 light = laser, full = confirm
+  //   R1 grip  = playback dialog; VR video grab while the laser hits the screen
+  //   ○        = close the open HUD, otherwise cycle distance
+  //   ✕        = cycle FSR
+  //   stick    = seek (HUD closed) / navigate (HUD open)
+  //   R3       = recenter
+  //   PS       = file menu
+  // △ stays the flat-seat cycle. The other stick looks around 180/360 video.
+
   if (want(ControllerProfile::Simple)) {
-    suggest("/interaction_profiles/khr/simple_controller",
-            {{play_action_, hand_path(primary, "select/click")},
-             {confirm_action_, hand_path(primary, "select/click")},
-             {recenter_action_, hand_path(secondary, "menu/click")},
-             {seek_back_action_, hand_path(secondary, "menu/click")},
-             {seek_fwd_action_, hand_path(secondary, "select/click")},
-             {back_action_, hand_path(secondary, "menu/click")},
-             {menu_toggle_action_, hand_path(primary, "menu/click")}});
+    std::vector<XrActionSuggestedBinding> binds;
+    both(confirm_action_, "select/click", binds);
+    both(trigger_float_action_, "select/click", binds);
+    both(menu_toggle_action_, "menu/click", binds);
+    both(aim_pose_action_, "aim/pose", binds);
+    suggest("/interaction_profiles/khr/simple_controller", binds);
   }
 
-  // Oculus Touch / PSVR2 Sense (typical under Monado)
-  // Options long = recenter; PS short = menu (pad path). HMD system = recenter.
-  // △ = Flat seats. R3 = reset look. ○ = back.
+  auto touch_binds = [&]() {
+    std::vector<XrActionSuggestedBinding> binds;
+    both(navigate_action_, "thumbstick", binds);
+    binds.push_back({look_action_, hand_path(look_hand, "thumbstick")});
+    both(trigger_float_action_, "trigger/value", binds);
+    both(grip_float_action_, "squeeze/value", binds);
+    both(grip_bool_action_, "squeeze/value", binds);
+    both(recenter_action_, "thumbstick/click", binds);
+    both(aim_pose_action_, "aim/pose", binds);
+    binds.push_back({back_action_, hand_path("right", "b/click")});
+    binds.push_back({cross_action_, hand_path("right", "a/click")});
+    binds.push_back({cross_action_, hand_path("left", "x/click")});
+    binds.push_back({flat_scale_action_, hand_path("left", "y/click")});
+    binds.push_back({menu_toggle_action_, hand_path("left", "menu/click")});
+    binds.push_back({menu_toggle_action_, hand_path("right", "system/click")});
+    return binds;
+  };
+
   if (want(ControllerProfile::OculusTouch)) {
-    suggest("/interaction_profiles/oculus/touch_controller",
-            add_look({{navigate_action_, hand_path(primary, "thumbstick")},
-                      {confirm_action_, hand_path(primary, left ? "x/click" : "a/click")},
-                      {back_action_, hand_path("right", "b/click")},
-                      {menu_toggle_action_, hand_path("left", "menu/click")},
-                      {flat_scale_action_, hand_path("left", "y/click")},
-                      {view_reset_action_, hand_path("right", "thumbstick/click")},
-                      {play_action_, hand_path(primary, "squeeze/click")},
-                      {seek_back_action_, hand_path(secondary, left ? "a/click" : "x/click")},
-                      {seek_fwd_action_, hand_path("left", "thumbstick/click")},
-                      {l2_action_, hand_path("left", "trigger/click")},
-                      {r2_action_, hand_path("right", "trigger/click")}},
-                     "thumbstick"));
+    const auto binds = touch_binds();
+    suggest("/interaction_profiles/oculus/touch_controller", binds);
+    suggest("/interaction_profiles/sony/playstation_vr2_sense", binds);
+
+    if (psvr2_interaction_) {
+      std::vector<XrActionSuggestedBinding> sense;
+      both(navigate_action_, "thumbstick", sense);
+      sense.push_back({look_action_, hand_path(look_hand, "thumbstick")});
+      both(trigger_float_action_, "trigger/value", sense);
+      both(grip_bool_action_, "squeeze/click", sense);
+      both(recenter_action_, "thumbstick/click", sense);
+      both(aim_pose_action_, "aim/pose", sense);
+      both(menu_toggle_action_, "system/click", sense);
+      sense.push_back({back_action_, hand_path("right", "circle_mndx/click")});
+      sense.push_back({cross_action_, hand_path("right", "cross_mndx/click")});
+      sense.push_back({cross_action_, hand_path("left", "square_mndx/click")});
+      sense.push_back({flat_scale_action_, hand_path("left", "triangle_mndx/click")});
+      suggest("/interaction_profiles/mndx/pssense_controller_mndx", sense);
+    }
   }
 
-  // Microsoft motion
   if (want(ControllerProfile::MicrosoftMotion)) {
-    suggest("/interaction_profiles/microsoft/motion_controller",
-            add_look({{navigate_action_, hand_path(primary, "thumbstick")},
-                      {confirm_action_, hand_path(primary, "squeeze/click")},
-                      {back_action_, hand_path(primary, "trackpad/click")},
-                      {menu_toggle_action_, hand_path(secondary, "menu/click")},
-                      {play_action_, hand_path(primary, "trackpad/click")},
-                      {l2_action_, hand_path("left", "trigger/click")},
-                      {r2_action_, hand_path("right", "trigger/click")}},
-                     "thumbstick"));
+    std::vector<XrActionSuggestedBinding> binds;
+    both(navigate_action_, "thumbstick", binds);
+    binds.push_back({look_action_, hand_path(look_hand, "thumbstick")});
+    both(trigger_float_action_, "trigger/value", binds);
+    both(grip_bool_action_, "squeeze/click", binds);
+    both(menu_toggle_action_, "menu/click", binds);
+    binds.push_back({back_action_, hand_path("right", "trackpad/click")});
+    binds.push_back({cross_action_, hand_path("left", "trackpad/click")});
+    both(recenter_action_, "thumbstick/click", binds);
+    both(aim_pose_action_, "aim/pose", binds);
+    suggest("/interaction_profiles/microsoft/motion_controller", binds);
   }
 
-  // Vive controller
   if (want(ControllerProfile::ViveController)) {
-    suggest("/interaction_profiles/htc/vive_controller",
-            add_look({{navigate_action_, hand_path(primary, "trackpad")},
-                      {confirm_action_, hand_path(primary, "trigger/click")},
-                      {back_action_, hand_path(primary, "menu/click")},
-                      {menu_toggle_action_, hand_path(secondary, "menu/click")},
-                      {play_action_, hand_path(primary, "squeeze/click")},
-                      {l2_action_, hand_path("left", "trigger/click")},
-                      {r2_action_, hand_path("right", "trigger/click")}},
-                     "trackpad"));
+    std::vector<XrActionSuggestedBinding> binds;
+    both(navigate_action_, "trackpad", binds);
+    binds.push_back({look_action_, hand_path(look_hand, "trackpad")});
+    both(confirm_action_, "trigger/click", binds);
+    both(trigger_float_action_, "trigger/value", binds);
+    both(grip_bool_action_, "squeeze/click", binds);
+    binds.push_back({back_action_, hand_path("right", "menu/click")});
+    binds.push_back({menu_toggle_action_, hand_path("left", "menu/click")});
+    binds.push_back({recenter_action_, hand_path("right", "trackpad/click")});
+    binds.push_back({cross_action_, hand_path("left", "trackpad/click")});
+    both(aim_pose_action_, "aim/pose", binds);
+    suggest("/interaction_profiles/htc/vive_controller", binds);
   }
 
-  // Valve Index
   if (want(ControllerProfile::ValveIndex)) {
-    suggest("/interaction_profiles/valve/index_controller",
-            add_look({{navigate_action_, hand_path(primary, "thumbstick")},
-                      {confirm_action_, hand_path(primary, "a/click")},
-                      {back_action_, hand_path(primary, "b/click")},
-                      {menu_toggle_action_, hand_path(secondary, "b/click")},
-                      {play_action_, hand_path(primary, "trigger/click")},
-                      {l2_action_, hand_path("left", "trigger/click")},
-                      {r2_action_, hand_path("right", "trigger/click")},
-                      {seek_back_action_, hand_path(secondary, "a/click")},
-                      {seek_fwd_action_, hand_path(primary, "thumbstick/click")}},
-                     "thumbstick"));
+    std::vector<XrActionSuggestedBinding> binds;
+    both(navigate_action_, "thumbstick", binds);
+    binds.push_back({look_action_, hand_path(look_hand, "thumbstick")});
+    both(confirm_action_, "trigger/click", binds);
+    both(trigger_float_action_, "trigger/value", binds);
+    both(grip_float_action_, "squeeze/value", binds);
+    both(grip_bool_action_, "squeeze/value", binds);
+    both(back_action_, "b/click", binds);
+    both(cross_action_, "a/click", binds);
+    both(menu_toggle_action_, "system/click", binds);
+    both(recenter_action_, "thumbstick/click", binds);
+    both(aim_pose_action_, "aim/pose", binds);
+    suggest("/interaction_profiles/valve/index_controller", binds);
   }
 
-  // Always: PSVR2 HMD function button → recenter
   {
     XrPath system_click{};
     if (XR_SUCCEEDED(xrStringToPath(instance_, "/user/head/input/system/click", &system_click))) {
       suggest("/interaction_profiles/htc/vive_pro", {{recenter_action_, system_click}});
+    }
+  }
+
+  if (aim_pose_action_) {
+    auto make_aim_space = [&](XrPath subaction, XrSpace* out) {
+      XrActionSpaceCreateInfo aspace_ci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+      aspace_ci.action = aim_pose_action_;
+      aspace_ci.subactionPath = subaction;
+      aspace_ci.poseInActionSpace.orientation.w = 1.f;
+      if (XR_FAILED(xrCreateActionSpace(session_, &aspace_ci, out))) *out = XR_NULL_HANDLE;
+    };
+    make_aim_space(hand_left_path_, &aim_space_left_);
+    make_aim_space(hand_right_path_, &aim_space_right_);
+    if (aim_space_left_ || aim_space_right_) {
+      VRP_LOG("Aim action spaces created (prefer %s hand)", controller_hand_name(controller_hand_));
+    } else {
+      VRP_LOG("Aim action space unavailable");
     }
   }
 
@@ -1964,6 +2072,44 @@ bool XrVulkanApp::maybe_init_tracking_origin() {
   return true;
 }
 
+bool XrVulkanApp::hand_profile_active(const char* top_level) const {
+  if (!session_ || !instance_) return false;
+  XrPath top = XR_NULL_PATH;
+  if (XR_FAILED(xrStringToPath(instance_, top_level, &top))) return false;
+  XrInteractionProfileState st{XR_TYPE_INTERACTION_PROFILE_STATE};
+  if (XR_FAILED(xrGetCurrentInteractionProfile(session_, top, &st))) return false;
+  return st.interactionProfile != XR_NULL_PATH;
+}
+
+ControllerHand XrVulkanApp::active_hand() const {
+  const bool left_on = hand_profile_active("/user/hand/left");
+  const bool right_on = hand_profile_active("/user/hand/right");
+  if (controller_hand_ == ControllerHand::Left) {
+    if (left_on || !right_on) return ControllerHand::Left;
+    return ControllerHand::Right;
+  }
+  if (right_on || !left_on) return ControllerHand::Right;
+  return ControllerHand::Left;
+}
+
+std::string XrVulkanApp::active_controller_profile() const {
+  auto profile_name = [&](const char* top_level) -> std::string {
+    XrPath top = XR_NULL_PATH;
+    if (XR_FAILED(xrStringToPath(instance_, top_level, &top))) return "(none)";
+    XrInteractionProfileState st{XR_TYPE_INTERACTION_PROFILE_STATE};
+    if (XR_FAILED(xrGetCurrentInteractionProfile(session_, top, &st)) || !st.interactionProfile) {
+      return "(none)";
+    }
+    char buf[XR_MAX_PATH_LENGTH] = {};
+    uint32_t len = 0;
+    if (XR_FAILED(xrPathToString(instance_, st.interactionProfile, sizeof(buf), &len, buf))) return "(?)";
+    std::string full(buf);
+    const auto slash = full.find_last_of('/');
+    return slash == std::string::npos ? full : full.substr(slash + 1);
+  };
+  return "L:" + profile_name("/user/hand/left") + " R:" + profile_name("/user/hand/right");
+}
+
 XrVulkanApp::InputState XrVulkanApp::poll_actions() {
   InputState st{};
   if (!actions_ready_ || !session_running_) return st;
@@ -1974,72 +2120,90 @@ XrVulkanApp::InputState XrVulkanApp::poll_actions() {
   sync.activeActionSets = &active;
   if (XR_FAILED(xrSyncActions(session_, &sync))) return st;
 
-  auto edge = [&](XrAction action) -> bool {
-    if (!action) return false;
+  const bool left = active_hand() == ControllerHand::Left;
+  const XrPath sub = left ? hand_left_path_ : hand_right_path_;
+  st.vr_controller = hand_profile_active("/user/hand/left") || hand_profile_active("/user/hand/right");
+
+  const std::string profile = active_controller_profile();
+  if (profile != logged_controller_profile_) {
+    logged_controller_profile_ = profile;
+    VRP_LOG("VR controller: %s", profile.c_str());
+  }
+
+  auto edge_on = [&](XrAction action, XrPath hand) -> bool {
+    if (!action || hand == XR_NULL_PATH) return false;
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = action;
+    gi.subactionPath = hand;
     XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
     if (XR_FAILED(xrGetActionStateBoolean(session_, &gi, &b))) return false;
     return b.isActive && b.changedSinceLastSync && b.currentState;
   };
-
-  auto key_repeat = [](bool down, bool& held, bool& repeating,
-                       std::chrono::steady_clock::time_point& next,
-                       std::chrono::steady_clock::time_point now) -> bool {
-    constexpr auto kInitial = std::chrono::milliseconds(400);
-    constexpr auto kInterval = std::chrono::milliseconds(120);
-    if (!down) {
-      held = false;
-      repeating = false;
-      return false;
-    }
-    if (!held) {
-      held = true;
-      repeating = false;
-      next = now + kInitial;
-      return true;
-    }
-    if (now >= next) {
-      next = now + kInterval;
-      repeating = true;
-      return true;
-    }
-    return false;
+  auto edge = [&](XrAction action) -> bool { return edge_on(action, sub); };
+  auto edge_either = [&](XrAction action) -> bool {
+    return edge_on(action, hand_left_path_) || edge_on(action, hand_right_path_);
   };
-
-  auto action_down = [&](XrAction action) -> bool {
-    if (!action) return false;
+  auto down_on = [&](XrAction action, XrPath hand) -> bool {
+    if (!action || hand == XR_NULL_PATH) return false;
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = action;
+    gi.subactionPath = hand;
     XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
     if (XR_FAILED(xrGetActionStateBoolean(session_, &gi, &b))) return false;
     return b.isActive && b.currentState;
   };
+  auto action_down = [&](XrAction action) -> bool { return down_on(action, sub); };
+  auto down_either = [&](XrAction action) -> bool {
+    return down_on(action, hand_left_path_) || down_on(action, hand_right_path_);
+  };
 
-  st.play_toggle = edge(play_action_);
   const auto now = std::chrono::steady_clock::now();
-  const bool seek_back_down = action_down(seek_back_action_);
-  const bool seek_fwd_down = action_down(seek_fwd_action_);
-  st.seek_back_held = seek_back_down;
-  st.seek_forward_held = seek_fwd_down;
-  st.l2_held = action_down(l2_action_);
-  st.r2_held = action_down(r2_action_);
-  st.seek_back = key_repeat(seek_back_down, seek_back_held_, seek_back_repeating_, seek_back_next_, now);
-  st.seek_forward = key_repeat(seek_fwd_down, seek_fwd_held_, seek_fwd_repeating_, seek_fwd_next_, now);
-  st.seek_scrubbing = seek_back_repeating_ || seek_fwd_repeating_;
-  st.recenter = edge(recenter_action_);
+  st.recenter = edge_either(recenter_action_) || edge_on(recenter_action_, head_path_);
   st.confirm = edge(confirm_action_);
   st.confirm_held = action_down(confirm_action_);
-  st.back = edge(back_action_);
-  st.back_held = action_down(back_action_);
-  st.flat_scale = edge(flat_scale_action_);
-  st.view_reset = edge(view_reset_action_);
+  st.laser_held = st.confirm_held;
+  st.circle_pressed = edge_either(back_action_);
+  st.cross_pressed = edge_either(cross_action_);
+  st.flat_scale = edge_either(flat_scale_action_);
+  // Gamepad R3 still resets look. On a VR controller the stick click recenters.
+  st.view_reset = false;
 
-  // Options / menu button: long → recenter; short release → menu (Sense / non-PS pads).
-  // DualSense PS short → menu and Options long → recenter come from the pad path.
+  st.grip_held = down_either(grip_bool_action_);
+  if (grip_float_action_) {
+    for (XrPath hand : {hand_left_path_, hand_right_path_}) {
+      XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+      gi.action = grip_float_action_;
+      gi.subactionPath = hand;
+      XrActionStateFloat f{XR_TYPE_ACTION_STATE_FLOAT};
+      if (XR_SUCCEEDED(xrGetActionStateFloat(session_, &gi, &f)) && f.isActive && f.currentState > 0.55f) {
+        st.grip_held = true;
+      }
+    }
+  }
+  st.grip_pressed = st.grip_held && !grip_was_down_;
+  grip_was_down_ = st.grip_held;
+
+  if (trigger_float_action_) {
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = trigger_float_action_;
+    gi.subactionPath = sub;
+    XrActionStateFloat f{XR_TYPE_ACTION_STATE_FLOAT};
+    bool down = false;
+    bool laser = false;
+    if (XR_SUCCEEDED(xrGetActionStateFloat(session_, &gi, &f)) && f.isActive) {
+      laser = f.currentState > 0.35f;
+      down = f.currentState > 0.75f;
+    }
+    if (down && !trigger_float_was_down_) st.confirm = true;
+    if (down) st.confirm_held = true;
+    if (laser) st.laser_held = true;
+    trigger_float_was_down_ = down;
+  }
+
+  // PS / menu: long press recenters, short release opens the file menu.
   {
     constexpr auto kOptLongPress = std::chrono::milliseconds(700);
-    const bool menu_down = action_down(menu_toggle_action_);
+    const bool menu_down = down_either(menu_toggle_action_);
     if (menu_down) {
       if (!menu_btn_down_) {
         menu_btn_down_ = true;
@@ -2056,26 +2220,62 @@ XrVulkanApp::InputState XrVulkanApp::poll_actions() {
     }
   }
 
-  if (navigate_action_) {
+  auto read_stick = [&](XrAction action, XrPath hand, float& x, float& y) {
+    if (!action) return;
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-    gi.action = navigate_action_;
+    gi.action = action;
+    gi.subactionPath = hand;
     XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
     if (XR_SUCCEEDED(xrGetActionStateVector2f(session_, &gi, &v)) && v.isActive) {
-      st.stick_x = v.currentState.x;
-      st.stick_y = v.currentState.y;
+      x = v.currentState.x;
+      y = v.currentState.y;
     }
-  }
-  if (look_action_) {
-    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-    gi.action = look_action_;
-    XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
-    if (XR_SUCCEEDED(xrGetActionStateVector2f(session_, &gi, &v)) && v.isActive) {
-      st.stick_rx = v.currentState.x;
-      st.stick_ry = v.currentState.y;
-    }
-  }
+  };
+  read_stick(navigate_action_, sub, st.stick_x, st.stick_y);
+  const XrPath look_hand = left ? hand_right_path_ : hand_left_path_;
+  read_stick(look_action_, look_hand, st.stick_rx, st.stick_ry);
   return st;
 }
+
+ControllerAimState XrVulkanApp::locate_controller_aim(XrTime display_time, const XrSpaceLocation& head,
+                                                      const HudPlaneLayout* hud) {
+  ControllerAimState out{};
+  const bool left = active_hand() == ControllerHand::Left;
+  XrSpace aim_space = left ? aim_space_left_ : aim_space_right_;
+  if (!actions_ready_ || !session_running_ || !aim_space || !aim_pose_action_ || !app_space_) return out;
+
+  XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+  gi.action = aim_pose_action_;
+  gi.subactionPath = left ? hand_left_path_ : hand_right_path_;
+  XrActionStatePose pose_state{XR_TYPE_ACTION_STATE_POSE};
+  if (XR_FAILED(xrGetActionStatePose(session_, &gi, &pose_state)) || !pose_state.isActive) return out;
+
+  XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+  if (XR_FAILED(xrLocateSpace(aim_space, app_space_, display_time, &loc))) return out;
+
+  const bool ori_ok = (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) != 0;
+  const bool pos_ok = (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+  if (!ori_ok) return out;
+
+  const bool head_ok = (head.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) != 0 &&
+                       (head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+  if (pos_ok) {
+    out.pose = loc.pose;
+    out.synthesized_3dof = false;
+  } else if (head_ok) {
+    out.pose = synthesize_3dof_aim(head.pose, loc.pose.orientation, left);
+    out.synthesized_3dof = true;
+  } else {
+    return out;
+  }
+
+  out.active = true;
+  if (hud) {
+    out.hud_hit = ray_intersect_hud(out.pose, *hud, out.hud_u, out.hud_v, out.hit_dist, out.hit);
+  }
+  return out;
+}
+
 
 void XrVulkanApp::load_refresh_rate_extensions() {
   pfn_enumerate_refresh_rates_ = nullptr;

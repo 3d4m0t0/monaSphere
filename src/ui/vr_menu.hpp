@@ -184,6 +184,8 @@ class VrMenu {
     /** Absolute bar time, once, when the stick or LB/RB is released. */
     bool seek = false;
     double seek_sec = 0;
+    /** Laser seek-bar release: land and start playback. */
+    bool seek_commit = false;
     float volume_delta = 0.f;
     /** Mute button toggled; apply menu.muted() to the audio path. */
     bool mute_changed = false;
@@ -296,6 +298,20 @@ class VrMenu {
   void notify_changed() { bump(); }
 
   Output update(const PadInput& in, float dt);
+  /** R1 / grip: open or close the playback dialog, or back out of a nested edit. */
+  Output playback_button();
+  /** ○: close the open dialog, or back out of a folder / nested edit. False if nothing was open. */
+  bool close_button();
+  /** VR controller hints use R2 / ○ / R1 / PS. */
+  void set_vr_hints(bool on);
+  /** Hover from controller aim UV. */
+  void hover_pointer(float u, float v, int tex_w = 1280, int tex_h = 720);
+  /**
+   * Playback seek bar. R2 on the aimed bar starts at that time; hold plus
+   * left/right or aim continues; release lands and requests playback.
+   */
+  Output tick_seek_bar(bool r2_held, float stick_x, float dt);
+  bool seek_bar_scrubbing() const { return bar_scrubbing_; }
 
   bool visible() const { return visible_; }
   bool controls_visible() const { return controls_visible_; }
@@ -541,6 +557,14 @@ class VrMenu {
   float nav_cooldown_ = 0;
   uint64_t gen_ = 1;
   mutable std::mutex mu_;
+
+  bool vr_hints_ = false;
+  bool bar_scrubbing_ = false;
+  double bar_scrub_sec_ = 0;
+  int pointer_px_ = 0;
+  int pointer_py_ = 0;
+  int pointer_tex_w_ = 1280;
+  int pointer_tex_h_ = 720;
 
   bool prev_confirm_ = false;
   bool prev_back_ = false;

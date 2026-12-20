@@ -119,7 +119,7 @@ struct PlayerOptions {
   float screen_distance = 12.f;    // matches kFlatScalePresets "Cinema"
   bool mute = false;
   bool clear_only = false;  // debug: skip video, solid color
-  ControllerProfile controller_profile = ControllerProfile::Gamepad;
+  ControllerProfile controller_profile = ControllerProfile::Auto;
   ControllerHand controller_hand = ControllerHand::Right;
 };
 
