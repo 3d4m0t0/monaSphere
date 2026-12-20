@@ -686,8 +686,7 @@ void XrVulkanApp::create_actions() {
              {cross_action_, hand_path(primary, left ? "x/click" : "a/click")},  // ✕
              {menu_toggle_action_, left ? hand_path("left", "menu/click")
                                         : hand_path("right", "system/click")},  // PS
-             {recenter_action_, left ? hand_path("right", "system/click")
-                                     : hand_path("left", "menu/click")},
+             {recenter_action_, hand_path(primary, "thumbstick/click")},  // R3 / L3
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
@@ -700,7 +699,7 @@ void XrVulkanApp::create_actions() {
              {grip_float_action_, hand_path(primary, "squeeze/value")},
              {back_action_, hand_path(primary, "trackpad/click")},
              {menu_toggle_action_, hand_path(primary, "menu/click")},
-             {recenter_action_, hand_path(secondary, "thumbstick/click")},
+             {recenter_action_, hand_path(primary, "thumbstick/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 
@@ -709,6 +708,7 @@ void XrVulkanApp::create_actions() {
     suggest("/interaction_profiles/htc/vive_controller",
             {{navigate_action_, hand_path(primary, "trackpad")},
              {confirm_action_, hand_path(primary, "trigger/click")},
+             {trigger_float_action_, hand_path(primary, "trigger/value")},
              {grip_bool_action_, hand_path(primary, "squeeze/click")},
              {back_action_, hand_path(primary, "menu/click")},
              {menu_toggle_action_, hand_path(secondary, "menu/click")},
@@ -721,11 +721,12 @@ void XrVulkanApp::create_actions() {
     suggest("/interaction_profiles/valve/index_controller",
             {{navigate_action_, hand_path(primary, "thumbstick")},
              {confirm_action_, hand_path(primary, "trigger/click")},
+             {trigger_float_action_, hand_path(primary, "trigger/value")},
              {grip_float_action_, hand_path(primary, "squeeze/value")},
              {back_action_, hand_path(primary, "b/click")},
              {cross_action_, hand_path(primary, "a/click")},
              {menu_toggle_action_, hand_path(primary, "system/click")},
-             {recenter_action_, hand_path(secondary, "thumbstick/click")},
+             {recenter_action_, hand_path(primary, "thumbstick/click")},
              {aim_pose_action_, hand_path(primary, "aim/pose")}});
   }
 

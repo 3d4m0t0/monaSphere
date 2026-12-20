@@ -129,6 +129,7 @@ GamepadInput::State GamepadInput::poll() {
   const bool start = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START) != 0;
   const bool guide = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_GUIDE) != 0;  // PS
   const bool rb = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) != 0;  // R1
+  const bool r3 = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_RIGHTSTICK) != 0;
   const float r2 = axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
 
   // R2 = confirm; ✕ = FSR; ○ = distance; R1 = playback; stick = seek; PS = menu
@@ -139,6 +140,7 @@ GamepadInput::State GamepadInput::poll() {
   st.circle_pressed = edge(b, prev_circle_);
   st.grip_held = rb;
   st.grip_pressed = edge(rb, prev_grip_);
+  st.recenter = edge(r3, prev_r3_);
   const auto now = std::chrono::steady_clock::now();
 
   const bool menu_btn = start || guide;

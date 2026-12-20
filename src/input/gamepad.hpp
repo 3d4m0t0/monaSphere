@@ -20,7 +20,7 @@ class GamepadInput {
     bool back = false;
     bool back_held = false;
     bool menu_toggle = false;  // Start/Guide short press
-    bool recenter = false;     // Start long press
+    bool recenter = false;     // R3 click, or Start long press
     bool seek_back = false;
     bool seek_forward = false;
     bool seek_scrubbing = false;
@@ -52,6 +52,7 @@ class GamepadInput {
   bool prev_cross_ = false;
   bool prev_circle_ = false;
   bool prev_grip_ = false;
+  bool prev_r3_ = false;
   bool start_down_ = false;
   bool start_long_fired_ = false;
   std::chrono::steady_clock::time_point start_down_at_{};
