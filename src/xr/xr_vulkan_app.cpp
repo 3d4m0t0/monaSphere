@@ -234,6 +234,7 @@ void XrVulkanApp::create_instance(std::atomic<bool>* cancel,
   constexpr const char* kPsvr2Interaction = "XR_MNDX_psvr2_interaction";
   if (has_extension(exts, kPsvr2Interaction)) {
     enabled.push_back(kPsvr2Interaction);
+    psvr2_interaction_ = true;
     VRP_LOG("OpenXR extension: %s", kPsvr2Interaction);
   }
 
@@ -604,38 +605,56 @@ void XrVulkanApp::create_actions() {
     return;
   }
 
-  auto make_bool = [&](const char* name, const char* localized, XrAction* out) {
+  // Hand paths must exist before actions. Quakespasm-VR / vkQuake VR create each
+  // action with both hands, then query that hand. A query that names a hand the
+  // action was not created with returns XR_ERROR_PATH_UNSUPPORTED, so every
+  // button and the aim pose stay inactive.
+  auto path = [&](const char* s) {
+    XrPath p = XR_NULL_PATH;
+    xrStringToPath(instance_, s, &p);
+    return p;
+  };
+  hand_left_path_ = path("/user/hand/left");
+  hand_right_path_ = path("/user/hand/right");
+  head_path_ = path("/user/head");
+  if (hand_left_path_ == XR_NULL_PATH || hand_right_path_ == XR_NULL_PATH) {
+    VRP_LOG("Hand paths unavailable; controller input disabled");
+    return;
+  }
+  const XrPath hand_subs[2] = {hand_left_path_, hand_right_path_};
+  const XrPath hand_and_head_subs[3] = {hand_left_path_, hand_right_path_, head_path_};
+
+  auto make_action = [&](XrActionType type, const char* name, const char* localized, XrAction* out,
+                         bool include_head) {
     XrActionCreateInfo aci{XR_TYPE_ACTION_CREATE_INFO};
-    aci.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    aci.actionType = type;
     std::strncpy(aci.actionName, name, XR_MAX_ACTION_NAME_SIZE - 1);
     std::strncpy(aci.localizedActionName, localized, XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (include_head && head_path_ != XR_NULL_PATH) {
+      aci.countSubactionPaths = 3;
+      aci.subactionPaths = hand_and_head_subs;
+    } else {
+      aci.countSubactionPaths = 2;
+      aci.subactionPaths = hand_subs;
+    }
     check_xr(xrCreateAction(action_set_, &aci, out), name);
+  };
+  auto make_bool = [&](const char* name, const char* localized, XrAction* out, bool include_head = false) {
+    make_action(XR_ACTION_TYPE_BOOLEAN_INPUT, name, localized, out, include_head);
   };
   auto make_vec2 = [&](const char* name, const char* localized, XrAction* out) {
-    XrActionCreateInfo aci{XR_TYPE_ACTION_CREATE_INFO};
-    aci.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
-    std::strncpy(aci.actionName, name, XR_MAX_ACTION_NAME_SIZE - 1);
-    std::strncpy(aci.localizedActionName, localized, XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
-    check_xr(xrCreateAction(action_set_, &aci, out), name);
+    make_action(XR_ACTION_TYPE_VECTOR2F_INPUT, name, localized, out, false);
   };
   auto make_pose = [&](const char* name, const char* localized, XrAction* out) {
-    XrActionCreateInfo aci{XR_TYPE_ACTION_CREATE_INFO};
-    aci.actionType = XR_ACTION_TYPE_POSE_INPUT;
-    std::strncpy(aci.actionName, name, XR_MAX_ACTION_NAME_SIZE - 1);
-    std::strncpy(aci.localizedActionName, localized, XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
-    check_xr(xrCreateAction(action_set_, &aci, out), name);
+    make_action(XR_ACTION_TYPE_POSE_INPUT, name, localized, out, false);
   };
   auto make_float = [&](const char* name, const char* localized, XrAction* out) {
-    XrActionCreateInfo aci{XR_TYPE_ACTION_CREATE_INFO};
-    aci.actionType = XR_ACTION_TYPE_FLOAT_INPUT;
-    std::strncpy(aci.actionName, name, XR_MAX_ACTION_NAME_SIZE - 1);
-    std::strncpy(aci.localizedActionName, localized, XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
-    check_xr(xrCreateAction(action_set_, &aci, out), name);
+    make_action(XR_ACTION_TYPE_FLOAT_INPUT, name, localized, out, false);
   };
   make_bool("play_toggle", "Play Toggle", &play_action_);
   make_bool("seek_back", "Seek Back", &seek_back_action_);
   make_bool("seek_forward", "Seek Forward", &seek_fwd_action_);
-  make_bool("recenter", "Recenter", &recenter_action_);
+  make_bool("recenter", "Recenter", &recenter_action_, true);
   make_vec2("navigate", "Navigate", &navigate_action_);
   make_bool("confirm", "Trigger Confirm", &confirm_action_);
   make_float("trigger_value", "Trigger Value", &trigger_float_action_);
@@ -684,14 +703,6 @@ void XrVulkanApp::create_actions() {
             static_cast<int>(all), static_cast<int>(partial));
   };
 
-  auto path = [&](const char* s) {
-    XrPath p = XR_NULL_PATH;
-    xrStringToPath(instance_, s, &p);
-    return p;
-  };
-  hand_left_path_ = path("/user/hand/left");
-  hand_right_path_ = path("/user/hand/right");
-
   auto hand_path = [&](const char* hand, const char* suffix) {
     char buf[128];
     std::snprintf(buf, sizeof(buf), "/user/hand/%s/input/%s", hand, suffix);
@@ -733,6 +744,7 @@ void XrVulkanApp::create_actions() {
     both(navigate_action_, "thumbstick", binds);
     both(trigger_float_action_, "trigger/value", binds);
     both(grip_float_action_, "squeeze/value", binds);
+    both(grip_bool_action_, "squeeze/value", binds);
     both(recenter_action_, "thumbstick/click", binds);
     both(aim_pose_action_, "aim/pose", binds);
     binds.push_back({back_action_, hand_path("right", "b/click")});    // ○
@@ -751,19 +763,22 @@ void XrVulkanApp::create_actions() {
     // Some runtimes expose the Sony profile with Touch-style button names.
     suggest("/interaction_profiles/sony/playstation_vr2_sense", binds);
 
-    // Native Sense profile. Face buttons exist on one side only.
-    std::vector<XrActionSuggestedBinding> sense;
-    both(navigate_action_, "thumbstick", sense);
-    both(trigger_float_action_, "trigger/value", sense);
-    both(grip_bool_action_, "squeeze/click", sense);
-    both(recenter_action_, "thumbstick/click", sense);
-    both(aim_pose_action_, "aim/pose", sense);
-    both(menu_toggle_action_, "system/click", sense);
-    sense.push_back({back_action_, hand_path("right", "circle_mndx/click")});
-    sense.push_back({back_action_, hand_path("left", "triangle_mndx/click")});
-    sense.push_back({cross_action_, hand_path("right", "cross_mndx/click")});
-    sense.push_back({cross_action_, hand_path("left", "square_mndx/click")});
-    suggest("/interaction_profiles/mndx/pssense_controller_mndx", sense);
+    // Native Sense profile. Face buttons exist on one side only. The profile
+    // path is valid only when XR_MNDX_psvr2_interaction is enabled.
+    if (psvr2_interaction_) {
+      std::vector<XrActionSuggestedBinding> sense;
+      both(navigate_action_, "thumbstick", sense);
+      both(trigger_float_action_, "trigger/value", sense);
+      both(grip_bool_action_, "squeeze/click", sense);
+      both(recenter_action_, "thumbstick/click", sense);
+      both(aim_pose_action_, "aim/pose", sense);
+      both(menu_toggle_action_, "system/click", sense);
+      sense.push_back({back_action_, hand_path("right", "circle_mndx/click")});
+      sense.push_back({back_action_, hand_path("left", "triangle_mndx/click")});
+      sense.push_back({cross_action_, hand_path("right", "cross_mndx/click")});
+      sense.push_back({cross_action_, hand_path("left", "square_mndx/click")});
+      suggest("/interaction_profiles/mndx/pssense_controller_mndx", sense);
+    }
   }
 
   // WMR: trigger = R2, squeeze = R1, trackpad click = ○, other trackpad = ✕,
@@ -773,7 +788,6 @@ void XrVulkanApp::create_actions() {
     both(navigate_action_, "thumbstick", binds);
     both(trigger_float_action_, "trigger/value", binds);
     both(grip_bool_action_, "squeeze/click", binds);
-    both(grip_float_action_, "squeeze/value", binds);
     both(menu_toggle_action_, "menu/click", binds);
     binds.push_back({back_action_, hand_path("right", "trackpad/click")});
     binds.push_back({cross_action_, hand_path("left", "trackpad/click")});
@@ -1167,14 +1181,24 @@ XrVulkanApp::InputState XrVulkanApp::poll_actions() {
   const bool left = active_hand() == ControllerHand::Left;
   const XrPath sub = left ? hand_left_path_ : hand_right_path_;
 
-  auto edge = [&](XrAction action) -> bool {
-    if (!action) return false;
+  const std::string profile = active_controller_profile();
+  if (profile != logged_controller_profile_) {
+    logged_controller_profile_ = profile;
+    VRP_LOG("VR controller: %s", profile.c_str());
+  }
+
+  auto edge_on = [&](XrAction action, XrPath hand) -> bool {
+    if (!action || hand == XR_NULL_PATH) return false;
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = action;
-    gi.subactionPath = sub;
+    gi.subactionPath = hand;
     XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
     if (XR_FAILED(xrGetActionStateBoolean(session_, &gi, &b))) return false;
     return b.isActive && b.changedSinceLastSync && b.currentState;
+  };
+  auto edge = [&](XrAction action) -> bool { return edge_on(action, sub); };
+  auto edge_either = [&](XrAction action) -> bool {
+    return edge_on(action, hand_left_path_) || edge_on(action, hand_right_path_);
   };
 
   auto key_repeat = [](bool down, bool& held, bool& repeating,
@@ -1201,15 +1225,16 @@ XrVulkanApp::InputState XrVulkanApp::poll_actions() {
     return false;
   };
 
-  auto action_down = [&](XrAction action) -> bool {
-    if (!action) return false;
+  auto down_on = [&](XrAction action, XrPath hand) -> bool {
+    if (!action || hand == XR_NULL_PATH) return false;
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = action;
-    gi.subactionPath = sub;
+    gi.subactionPath = hand;
     XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
     if (XR_FAILED(xrGetActionStateBoolean(session_, &gi, &b))) return false;
     return b.isActive && b.currentState;
   };
+  auto action_down = [&](XrAction action) -> bool { return down_on(action, sub); };
 
   st.play_toggle = edge(play_action_);
   const auto now = std::chrono::steady_clock::now();
@@ -1218,21 +1243,14 @@ XrVulkanApp::InputState XrVulkanApp::poll_actions() {
   st.seek_forward =
       key_repeat(action_down(seek_fwd_action_), seek_fwd_held_, seek_fwd_repeating_, seek_fwd_next_, now);
   st.seek_scrubbing = seek_back_repeating_ || seek_fwd_repeating_;
-  st.recenter = edge(recenter_action_);
+  st.recenter = edge_either(recenter_action_) || edge_on(recenter_action_, head_path_);
   st.confirm = edge(confirm_action_);
   st.confirm_held = action_down(confirm_action_);
   st.laser_held = st.confirm_held;
-  st.circle_pressed = edge(back_action_);
-  st.cross_pressed = edge(cross_action_);
-  // PS / menu can sit on the other hand (Touch menu, Vive menu).
-  {
-    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-    gi.action = menu_toggle_action_;
-    XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
-    if (menu_toggle_action_ && XR_SUCCEEDED(xrGetActionStateBoolean(session_, &gi, &b))) {
-      st.menu_toggle = b.isActive && b.changedSinceLastSync && b.currentState;
-    }
-  }
+  // ○ / ✕ / PS sit on one Sense controller, so either hand can press them.
+  st.circle_pressed = edge_either(back_action_);
+  st.cross_pressed = edge_either(cross_action_);
+  st.menu_toggle = edge_either(menu_toggle_action_);
 
   // Grip / R1: bool click/touch and/or squeeze value.
   st.grip_held = action_down(grip_bool_action_);

@@ -238,7 +238,10 @@ class XrVulkanApp {
   XrSpace aim_space_right_ = XR_NULL_HANDLE;
   XrPath hand_left_path_ = XR_NULL_PATH;
   XrPath hand_right_path_ = XR_NULL_PATH;
+  XrPath head_path_ = XR_NULL_PATH;
+  bool psvr2_interaction_ = false;
   bool actions_ready_ = false;
+  std::string logged_controller_profile_;
   ControllerProfile controller_profile_ = ControllerProfile::Auto;
   ControllerHand active_hand() const;
   bool hand_profile_active(const char* top_level) const;
