@@ -116,6 +116,8 @@ class XrVulkanApp {
     std::string controller_pref;     // user selection summary
   };
   XrStatus status() const;
+  /** Active left/right interaction profiles, e.g. "L:(none) R:touch_controller". */
+  std::string active_controller_profile() const;
   void note_frame_ms(double ms) { last_frame_ms_ = ms; }
 
   /** XR_FB_display_refresh_rate available on this runtime. */
@@ -151,7 +153,7 @@ class XrVulkanApp {
     bool menu_toggle = false;   // PS / menu — file browser
     bool grip_held = false;     // R1 / squeeze level
     bool grip_pressed = false;  // R1 edge — playback dialog (or cancel edit)
-    bool circle_pressed = false;  // ○ edge — cycle screen distance
+    bool circle_pressed = false;  // ○ edge — close the open HUD, else cycle distance
     bool cross_pressed = false;   // ✕ edge — cycle FSR
   };
   InputState poll_actions();
@@ -225,7 +227,7 @@ class XrVulkanApp {
   XrAction navigate_action_ = XR_NULL_HANDLE;  // VECTOR2
   XrAction confirm_action_ = XR_NULL_HANDLE;   // trigger/click execute
   XrAction trigger_float_action_ = XR_NULL_HANDLE;  // trigger/value (edge via threshold)
-  XrAction back_action_ = XR_NULL_HANDLE;      // ○ cycle distance
+  XrAction back_action_ = XR_NULL_HANDLE;      // ○ close HUD / cycle distance
   XrAction cross_action_ = XR_NULL_HANDLE;     // ✕ cycle FSR
   XrAction menu_toggle_action_ = XR_NULL_HANDLE;  // PS / menu
   XrAction grip_bool_action_ = XR_NULL_HANDLE;    // squeeze/click or touch

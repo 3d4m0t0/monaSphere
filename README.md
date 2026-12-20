@@ -81,7 +81,7 @@ At runtime, **Monado** (`monado-service`) and `XR_RUNTIME_JSON` are required.
 - FSR1 アップスケール
 - ハードウェアデコード連携（環境により NVDEC / VA-API 等）
 - NVIDIA 環境での CUDA↔Vulkan NV12 経路（条件を満たす場合）
-- XR メニュー、R3 リセンター、コントローラ / ゲームパッド操作（PSVR2 基準: R2 レーザー、R1 再生、○ 距離、✕ FSR、スティックシーク。他機は同じ役割に割り当て）
+- XR メニュー、R3 リセンター、コントローラ / ゲームパッド操作（PSVR2 基準: R2 レーザー、R1 再生、○ は HUD 表示中に閉じる・非表示中は距離、✕ FSR、スティックシーク。VR コントローラー接続時は操作説明を R2 / ○ / R1 / PS に切り替え。他機は同じ役割に割り当て）
 - ロケール準備（`tr` / `VRP_TR`、詳細は `translations/README.md`）
 
 ### English
@@ -93,7 +93,7 @@ At runtime, **Monado** (`monado-service`) and `XR_RUNTIME_JSON` are required.
 - FSR1 upscaling
 - Hardware decode (NVDEC, VA-API, and similar, when available)
 - CUDA↔Vulkan NV12 path on NVIDIA when the requirements are met
-- XR menu, R3 recenter, and controller / gamepad input (PSVR2 layout: R2 laser, grip playback, circle distance, cross FSR, stick seek; other controllers map the same roles)
+- XR menu, R3 recenter, and controller / gamepad input (PSVR2 layout: R2 laser, grip playback, circle closes the open HUD and otherwise cycles distance, cross FSR, stick seek; HUD hints switch to R2 / ○ / R1 / PS while a VR controller is connected; other controllers map the same roles)
 - Locale groundwork (`tr` / `VRP_TR`; see `translations/README.md`)
 
 ## 動作環境

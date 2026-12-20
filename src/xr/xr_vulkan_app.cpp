@@ -989,6 +989,27 @@ bool XrVulkanApp::begin_frame(FrameInfo& out) {
   return true;
 }
 
+std::string XrVulkanApp::active_controller_profile() const {
+  if (!session_ || !instance_) return {};
+  auto profile_name = [&](const char* top_level) -> std::string {
+    XrPath top = XR_NULL_PATH;
+    if (XR_FAILED(xrStringToPath(instance_, top_level, &top))) return {};
+    XrInteractionProfileState st{XR_TYPE_INTERACTION_PROFILE_STATE};
+    if (XR_FAILED(xrGetCurrentInteractionProfile(session_, top, &st)) || !st.interactionProfile) {
+      return "(none)";
+    }
+    char buf[XR_MAX_PATH_LENGTH] = {};
+    uint32_t len = 0;
+    if (XR_FAILED(xrPathToString(instance_, st.interactionProfile, sizeof(buf), &len, buf))) {
+      return "(?)";
+    }
+    std::string full(buf);
+    const auto slash = full.find_last_of('/');
+    return slash == std::string::npos ? full : full.substr(slash + 1);
+  };
+  return "L:" + profile_name("/user/hand/left") + " R:" + profile_name("/user/hand/right");
+}
+
 XrVulkanApp::XrStatus XrVulkanApp::status() const {
   XrStatus s;
   s.system_name = system_name_.empty() ? "(unknown HMD)" : system_name_;
@@ -1049,25 +1070,7 @@ XrVulkanApp::XrStatus XrVulkanApp::status() const {
 
   s.controller_pref = std::string(controller_profile_name(controller_profile_)) + "/" +
                       controller_hand_name(controller_hand_);
-  if (session_ && instance_) {
-    auto profile_name = [&](const char* top_level) -> std::string {
-      XrPath top = XR_NULL_PATH;
-      if (XR_FAILED(xrStringToPath(instance_, top_level, &top))) return {};
-      XrInteractionProfileState st{XR_TYPE_INTERACTION_PROFILE_STATE};
-      if (XR_FAILED(xrGetCurrentInteractionProfile(session_, top, &st)) || !st.interactionProfile) {
-        return "(none)";
-      }
-      char buf[XR_MAX_PATH_LENGTH] = {};
-      uint32_t len = 0;
-      if (XR_FAILED(xrPathToString(instance_, st.interactionProfile, sizeof(buf), &len, buf))) {
-        return "(?)";
-      }
-      std::string full(buf);
-      const auto slash = full.find_last_of('/');
-      return slash == std::string::npos ? full : full.substr(slash + 1);
-    };
-    s.controller_profile = "L:" + profile_name("/user/hand/left") + " R:" + profile_name("/user/hand/right");
-  }
+  s.controller_profile = active_controller_profile();
   return s;
 }
 

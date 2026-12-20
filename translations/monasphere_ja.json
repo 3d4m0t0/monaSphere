@@ -306,6 +306,56 @@
       "translation": "A:開く  B:戻る"
     },
     {
+      "context": "monaSphere",
+      "source": "Stick: vol  R2: OK  ○: close",
+      "translation": "スティック:音量  R2:決定  ○:閉じる"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: close  ○: close  R1: undo",
+      "translation": "スティック:選択  R2:閉じる  ○:閉じる  R1:戻す"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: OK  ○: cancel",
+      "translation": "スティック:選択  R2:決定  ○:取消"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: Hz  R2: OK  ○: cancel",
+      "translation": "スティック:Hz  R2:決定  ○:取消"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2: restart  ○: back",
+      "translation": "R2:再起動  ○:戻る"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 hold: scrub  Stick: seek  Release: play  ○: close",
+      "translation": "R2長押し:シーク  スティック:シーク  離す:再生  ○:閉じる"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: OK  ○: close  PS: menu",
+      "translation": "R2照準:選択  R2:決定  ○:閉じる  PS:メニュー"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: open  R1: playback  ○: close  PS: menu",
+      "translation": "R2照準:選択  R2:開く  R1:再生  ○:閉じる  PS:メニュー"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: open  R1: playback  ○: back  PS: menu",
+      "translation": "R2照準:選択  R2:開く  R1:再生  ○:戻る  PS:メニュー"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: OK  ○: back  PS: menu",
+      "translation": "スティック:選択  R2:決定  ○:戻る  PS:メニュー"
+    },
+    {
       "context": "HostWindow",
       "source": "Wait",
       "translation": "待機"

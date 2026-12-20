@@ -306,6 +306,56 @@
       "translation": "A: ouvrir  B: retour"
     },
     {
+      "context": "monaSphere",
+      "source": "Stick: vol  R2: OK  ○: close",
+      "translation": "Stick: vol  R2: OK  ○: fermer"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: close  ○: close  R1: undo",
+      "translation": "Stick: choix  R2: ferme  ○: ferme  R1: annule"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: OK  ○: cancel",
+      "translation": "Stick: choix  R2: OK  ○: annuler"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: Hz  R2: OK  ○: cancel",
+      "translation": "Stick: Hz  R2: OK  ○: annuler"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2: restart  ○: back",
+      "translation": "R2: relance  ○: retour"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 hold: scrub  Stick: seek  Release: play  ○: close",
+      "translation": "R2 maintenu: seek  Stick: seek  Relâcher: lecture  ○: fermer"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: OK  ○: close  PS: menu",
+      "translation": "R2 viser: choix  R2: OK  ○: fermer  PS: menu"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: open  R1: playback  ○: close  PS: menu",
+      "translation": "R2 viser: choix  R2: ouvrir  R1: lecture  ○: fermer  PS: menu"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: open  R1: playback  ○: back  PS: menu",
+      "translation": "R2 viser: choix  R2: ouvrir  R1: lecture  ○: retour  PS: menu"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: OK  ○: back  PS: menu",
+      "translation": "Stick: choix  R2: OK  ○: retour  PS: menu"
+    },
+    {
       "context": "HostWindow",
       "source": "Wait",
       "translation": "Attente"

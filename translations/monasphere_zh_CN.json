@@ -306,6 +306,56 @@
       "translation": "A:打开  B:返回"
     },
     {
+      "context": "monaSphere",
+      "source": "Stick: vol  R2: OK  ○: close",
+      "translation": "摇杆:音量  R2:确定  ○:关闭"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: close  ○: close  R1: undo",
+      "translation": "摇杆:选择  R2:关闭  ○:关闭  R1:还原"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: OK  ○: cancel",
+      "translation": "摇杆:选择  R2:确定  ○:取消"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: Hz  R2: OK  ○: cancel",
+      "translation": "摇杆:Hz  R2:确定  ○:取消"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2: restart  ○: back",
+      "translation": "R2:重启  ○:返回"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 hold: scrub  Stick: seek  Release: play  ○: close",
+      "translation": "按住R2:定位  摇杆:定位  松开:播放  ○:关闭"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: OK  ○: close  PS: menu",
+      "translation": "R2瞄准:选择  R2:确定  ○:关闭  PS:菜单"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: open  R1: playback  ○: close  PS: menu",
+      "translation": "R2瞄准:选择  R2:打开  R1:播放  ○:关闭  PS:菜单"
+    },
+    {
+      "context": "monaSphere",
+      "source": "R2 aim: select  R2: open  R1: playback  ○: back  PS: menu",
+      "translation": "R2瞄准:选择  R2:打开  R1:播放  ○:返回  PS:菜单"
+    },
+    {
+      "context": "monaSphere",
+      "source": "Stick: pick  R2: OK  ○: back  PS: menu",
+      "translation": "摇杆:选择  R2:确定  ○:返回  PS:菜单"
+    },
+    {
       "context": "HostWindow",
       "source": "Wait",
       "translation": "等待"

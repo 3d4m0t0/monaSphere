@@ -2185,6 +2185,7 @@ void HostWindow::xrThreadMain() {
     XrCompositionLayerProjection layer{};
     auto last_status = std::chrono::steady_clock::now();
     std::string last_controller_profile;
+    bool vr_controller_connected = false;
     bool force_fsr_refresh = true;
     constexpr float kFlatDist[] = {2.f, 3.f, 4.f, 6.f, 8.f};
     constexpr float kSphereDist[] = {6.f, 8.f, 10.f, 12.f, 14.f};
@@ -2314,7 +2315,29 @@ void HostWindow::xrThreadMain() {
         }
       }
 
-      if (input.circle_pressed) {
+      if (!use_gamepad) {
+        const std::string profile = xr.active_controller_profile();
+        if (profile != last_controller_profile) {
+          last_controller_profile = profile;
+          const bool left_none = profile.rfind("L:(none)", 0) == 0;
+          const auto right_at = profile.find(" R:");
+          const bool right_none =
+              right_at != std::string::npos && profile.compare(right_at + 3, std::string::npos, "(none)") == 0;
+          vr_controller_connected = !profile.empty() && !(left_none && right_none);
+          menu.set_vr_hints(vr_controller_connected);
+          requestHudPaint();
+          const QString profile_q = QString::fromStdString(profile);
+          QMetaObject::invokeMethod(
+              this, [this, profile_q] { appendLog(tr("VR controller: %1").arg(profile_q)); },
+              Qt::QueuedConnection);
+        }
+      }
+
+      const bool hud_open_for_circle = menu.visible() || menu.controls_visible();
+      if (input.circle_pressed && vr_controller_connected && hud_open_for_circle) {
+        menu.close_button();
+        requestHudPaint();
+      } else if (input.circle_pressed) {
         if (opt_.projection == vrp::ProjectionMode::Flat) {
           flat_dist_i = (flat_dist_i + 1) % 5;
           opt_.screen_distance = kFlatDist[flat_dist_i];
@@ -2362,7 +2385,8 @@ void HostWindow::xrThreadMain() {
       pad.stick_y = hud_before ? input.stick_y : 0.f;
       pad.confirm = input.confirm;
       pad.confirm_held = input.confirm_held;
-      pad.back = input.back;
+      // ○ is handled above: close the HUD when it is open, otherwise cycle distance.
+      pad.back = false;
       pad.back_held = input.back_held;
       pad.menu_toggle = input.menu_toggle;
       // HUD already open: grip closes / backs out immediately. Closed HUD is decided after aim
@@ -2913,13 +2937,6 @@ void HostWindow::xrThreadMain() {
       if (now - last_status > std::chrono::milliseconds(500)) {
         last_status = now;
         auto cur = xr.status();
-        if (!use_gamepad && cur.controller_profile != last_controller_profile) {
-          last_controller_profile = cur.controller_profile;
-          const QString profile = QString::fromStdString(cur.controller_profile);
-          QMetaObject::invokeMethod(
-              this, [this, profile] { appendLog(tr("VR controller: %1").arg(profile)); },
-              Qt::QueuedConnection);
-        }
         if (!logged_session_refresh_hz_ && cur.display_hz > 0.0) {
           logged_session_refresh_hz_ = true;
           const double hz = cur.display_hz;

@@ -879,6 +879,37 @@ VrMenu::Output VrMenu::playback_button() {
   return out;
 }
 
+void VrMenu::set_vr_hints(bool on) {
+  if (vr_hints_ == on) return;
+  vr_hints_ = on;
+  bump();
+}
+
+VrMenu::Output VrMenu::close_button() {
+  Output out;
+  if (controls_visible_ && controls_edit_ != ControlsEdit::None) {
+    // ○ dismisses the open picker. FSR already applied the live choice.
+    if (controls_edit_ == ControlsEdit::HzConfirm) {
+      controls_edit_ = ControlsEdit::HzPick;
+      picker_cursor_ = hz_option_index(pick_hz_);
+      bump();
+      return out;
+    }
+    close_controls_edit();
+    bump();
+    return out;
+  }
+  if (controls_visible_) {
+    controls_visible_ = false;
+    close_controls_edit();
+    bump();
+    return out;
+  }
+  if (!visible_) return out;
+  go_back();
+  return out;
+}
+
 VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
   Output out;
   deferred_active_ = false;
@@ -911,6 +942,11 @@ VrMenu::Output VrMenu::update(const PadInput& in, float dt) {
   // R1 / grip: playback dialog. Nested edits use grip as back.
   if (playback_toggle) {
     return playback_button();
+  }
+
+  // ○ closes the open HUD, or backs out of a folder / nested edit.
+  if (in.back) {
+    return close_button();
   }
 
   if (!visible_ && !controls_visible_) {
@@ -1213,37 +1249,51 @@ VrMenu::Snapshot VrMenu::snapshot() const {
     s.title = media_name_.empty() ? "Playback" : media_name_;
     switch (controls_edit_) {
       case ControlsEdit::Volume:
-        s.hint = "Up/Down: vol  Trigger: OK";
+        s.hint = vr_hints_ ? "Stick: vol  R2: OK  ○: close" : "Up/Down: vol  Trigger: OK";
         break;
       case ControlsEdit::FsrPick:
-        s.hint = "Up/Down: pick  Trigger: close  R1: undo";
+        s.hint = vr_hints_ ? "Stick: pick  R2: close  ○: close  R1: undo"
+                           : "Up/Down: pick  Trigger: close  R1: undo";
         break;
       case ControlsEdit::FormatPick:
-        s.hint = "Up/Down: pick  Trigger: OK  R1: cancel";
+        s.hint = vr_hints_ ? "Stick: pick  R2: OK  ○: cancel" : "Up/Down: pick  Trigger: OK  R1: cancel";
         break;
       case ControlsEdit::HzPick:
-        s.hint = "Up/Down: Hz  Trigger: OK  R1: cancel";
+        s.hint = vr_hints_ ? "Stick: Hz  R2: OK  ○: cancel" : "Up/Down: Hz  Trigger: OK  R1: cancel";
         break;
       case ControlsEdit::HzConfirm:
-        s.hint = "Trigger: restart  R1: back";
+        s.hint = vr_hints_ ? "R2: restart  ○: back" : "Trigger: restart  R1: back";
         break;
       default:
-        s.hint = bar_scrubbing_ ? "R2 hold: scrub  Left/Right: seek  Release: play"
-                                : "R2+aim: select  Trigger: OK  R1: close  PS: menu";
+        if (bar_scrubbing_) {
+          s.hint = vr_hints_ ? "R2 hold: scrub  Stick: seek  Release: play  ○: close"
+                             : "R2 hold: scrub  Left/Right: seek  Release: play";
+        } else {
+          s.hint = vr_hints_ ? "R2 aim: select  R2: OK  ○: close  PS: menu"
+                             : "R2+aim: select  Trigger: OK  R1: close  PS: menu";
+        }
         break;
     }
   } else if (place_ == Place::Roots) {
     s.title = "Files";
-    s.hint = "R2+aim: select  Trigger: open  R1: playback  PS: close";
+    s.hint = vr_hints_ ? "R2 aim: select  R2: open  R1: playback  ○: close  PS: menu"
+                       : "R2+aim: select  Trigger: open  R1: playback  PS: close";
   } else if (place_ == Place::RemovableList) {
     s.title = "USB";
-    s.hint = "R2+aim: select  Trigger: open  R1: playback  PS: close";
+    s.hint = vr_hints_ ? "R2 aim: select  R2: open  R1: playback  ○: back  PS: menu"
+                       : "R2+aim: select  Trigger: open  R1: playback  PS: close";
   } else if (place_ == Place::RemovableTree) {
     s.title = cwd_.filename().empty() ? cwd_.string() : cwd_.filename().string();
-    s.hint = "R2+aim: select  Trigger: open  R1: playback  PS: close";
+    s.hint = vr_hints_ ? "R2 aim: select  R2: open  R1: playback  ○: back  PS: menu"
+                       : "R2+aim: select  Trigger: open  R1: playback  PS: close";
   } else {
     s.title = (cwd_ == home_) ? "Home" : cwd_.filename().string();
-    s.hint = "R2+aim: select  Trigger: open  R1: playback  PS: close";
+    s.hint = vr_hints_ ? "R2 aim: select  R2: open  R1: playback  ○: back  PS: menu"
+                       : "R2+aim: select  Trigger: open  R1: playback  PS: close";
+  }
+  if (!controls_visible_ && screen_ == Screen::Format) {
+    s.hint = vr_hints_ ? "Stick: pick  R2: OK  ○: back  PS: menu"
+                       : "Up/Down: pick  Trigger: OK  R1: back";
   }
   s.entries = entries_;
   s.cursor = cursor_;

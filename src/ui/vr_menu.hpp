@@ -161,6 +161,10 @@ class VrMenu {
   Output take_deferred_confirm();
   /** R1 / grip: open or close the playback dialog (or back out of a nested edit). */
   Output playback_button();
+  /** ○: close the open dialog, or back out of a folder / nested edit. */
+  Output close_button();
+  /** VR controller hints use R2 / ○ / R1 / PS. */
+  void set_vr_hints(bool on);
   /** Hover / select from controller aim UV (call after update or before confirm). */
   void hover_pointer(float u, float v, int tex_w = 1280, int tex_h = 720) {
     apply_pointer(u, v, tex_w, tex_h);
@@ -224,6 +228,7 @@ class VrMenu {
 
   bool visible_ = true;
   bool controls_visible_ = false;
+  bool vr_hints_ = false;
   ControlsEdit controls_edit_ = ControlsEdit::None;
   Screen screen_ = Screen::Browser;
   Place place_ = Place::Roots;
